@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "ovutils"
-version = "0.2.2"
+version = "0.2.3"
 description = "Zero-config CLI chat and OpenAI-compatible server for OpenVINO GenAI"
 readme = "README.md"
 requires-python = ">=3.11,<3.16"
@@ -59,7 +59,7 @@ dev = [
   "ruff>=0.8.0",
   "ty>=0.0.1a1",
   "pytest>=8.3.0",
-  "httpx>=0.27",
+  "httpx2>=2.18.1",
 ]
 
 [[tool.uv.index]]

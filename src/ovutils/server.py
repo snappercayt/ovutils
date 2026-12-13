@@ -10,6 +10,8 @@ from fastapi import FastAPI
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
 
+from . import __version__
+
 
 class EngineProtocol(Protocol):
     def generate(
@@ -53,7 +55,7 @@ class CompletionRequest(BaseModel):
 
 
 def create_app(engine: EngineProtocol, model_name: str) -> FastAPI:
-    app = FastAPI(title="ovutils", version="0.2.2")
+    app = FastAPI(title="ovutils", version=__version__)
 
     def sse(events: Iterator[str], request_id: str) -> Iterator[str]:
         for text in events:

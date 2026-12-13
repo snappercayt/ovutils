@@ -8,13 +8,24 @@ import shutil
 import sys
 import threading
 from pathlib import Path
+from typing import Protocol
 
 import uvicorn
 
+from . import __version__
 from .config import load_config, save_config
 from .engine import ChatEngine
 from .model import download_model, resolve_model_name
 from .server import create_app
+
+
+class ChatEngineProtocol(Protocol):
+    def generate(
+        self,
+        messages: list[dict[str, str]],
+        max_tokens: int,
+        /,
+    ) -> str: ...
 
 
 def terminal_console():
@@ -35,10 +46,15 @@ def terminal_console():
 def ask(prompt: str, default: str | None = None, password: bool = False) -> str:
     try:
         prompt_module = importlib.import_module("prompt_toolkit")
+        prompt_text = f"{prompt.rstrip(': ')}: "
         if password:
             session = prompt_module.PromptSession()
-            return session.prompt(prompt, is_password=True, default=default or "")
-        return prompt_module.prompt(prompt, default=default or "")
+            return session.prompt(
+                prompt_text,
+                is_password=True,
+                default=default or "",
+            )
+        return prompt_module.prompt(prompt_text, default=default or "")
     except ImportError:
         if default:
             prompt_text = f"{prompt} [{default}]: "
@@ -145,7 +161,7 @@ def run_chat(
     device: str,
     max_tokens: int,
     *,
-    engine: ChatEngine | None = None,
+    engine: ChatEngineProtocol | None = None,
     model_name: str | None = None,
 ) -> None:
     if engine is None:
@@ -169,7 +185,7 @@ def run_chat(
             console.print("[dim]Conversation cleared[/dim]")
             continue
         messages.append({"role": "user", "content": text})
-        console.print("[bold magblue]Assistant[/bold magenta]")
+        console.print("[bold magenta]Assistant[/bold magenta]")
         answer = engine.generate(messages, max_tokens)
         try:
             rich_markdown = importlib.import_module("rich.markdown")
@@ -245,7 +261,7 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("model_shorthand", nargs="?", help=argparse.SUPPRESS)
     parser.add_argument("--device", default="CPU")
     parser.add_argument("--max-tokens", type=int, default=512)
-    parser.add_argument("--version", action="version", version="%(prog)s 0.2.2")
+    parser.add_argument("--version", action="version", version=f"%(prog)s {__version__}")
     return parser
 
 

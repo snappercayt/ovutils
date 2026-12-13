@@ -97,3 +97,52 @@ def test_basic_console_strips_rich_markup(monkeypatch, capsys) -> None:
     terminal_console().print("[bold]Loading[/bold] [cyan]model[/cyan]")
 
     assert capsys.readouterr().out == "Loading model\n"
+
+
+def test_run_chat_prints_valid_assistant_markup(monkeypatch) -> None:
+    from ovutils import cli
+
+    printed: list[str] = []
+
+    class FakeConsole:
+        def print(self, *values, **kwargs) -> None:
+            printed.extend(str(value) for value in values)
+
+    class FakeEngine:
+        def generate(self, messages, max_tokens):
+            return "Hello!"
+
+    answers = iter(["Hi", "/exit"])
+    monkeypatch.setattr(cli, "terminal_console", lambda: FakeConsole())
+    monkeypatch.setattr(cli, "ask", lambda prompt: next(answers))
+
+    cli.run_chat(
+        "test-model",
+        "CPU",
+        512,
+        engine=FakeEngine(),
+        model_name="test-model",
+    )
+
+    assert "[bold magenta]Assistant[/bold magenta]" in printed
+
+
+def test_ask_adds_colon_for_prompt_toolkit(monkeypatch) -> None:
+    from ovutils import cli
+
+    captured: list[tuple[str, str]] = []
+
+    class PromptToolkit:
+        @staticmethod
+        def prompt(text, default=""):
+            captured.append((text, default))
+            return "Hi"
+
+    monkeypatch.setattr(
+        cli.importlib,
+        "import_module",
+        lambda name: PromptToolkit if name == "prompt_toolkit" else None,
+    )
+
+    assert cli.ask("You") == "Hi"
+    assert captured == [("You: ", "")]
