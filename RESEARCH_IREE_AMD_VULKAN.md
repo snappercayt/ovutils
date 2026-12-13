@@ -187,6 +187,115 @@ compilation.
 
 The test artifacts were removed. Disk space recovered from 1.4 GB to 3.0 GB.
 
+## Xenova DistilGPT-2 ONNX attempt
+
+After Hugging Face authentication became available, a smaller 82M decoder was
+tested instead of another 0.5B model:
+
+```text
+Xenova/distilgpt2
+onnx/model_fp16.onnx
+```
+
+The downloaded FP16 graph was 164 MB.
+
+### Graph analysis
+
+- 711 nodes
+- 111 initializers
+- Opset 14
+- Six transformer layers
+- Standard ONNX operators only
+- No Microsoft custom-domain operators
+- Explicit past and present KV-cache inputs/outputs
+- Dynamic batch and sequence dimensions
+
+Key graph signatures:
+
+```text
+input_ids: [batch_size, sequence_length]
+past_key_values.*.key: [batch_size, 12, past_sequence_length, 64]
+past_key_values.*.value: [batch_size, 12, past_sequence_length, 64]
+attention_mask: [batch_size, past_sequence_length + 1]
+position_ids: [batch_size, sequence_length]
+logits: [batch_size, sequence_length, 50257]
+```
+
+### ONNX import
+
+IREE imported the graph to MLIR successfully:
+
+```bash
+iree-import-onnx \
+  onnx/model_fp16.onnx \
+  --opset-version 14 \
+  -o model_fp16.mlir
+```
+
+The generated MLIR was 313 MB.
+
+### gfx1102 Vulkan compilation
+
+IREE compiled the decoder successfully:
+
+```bash
+iree-compile model_fp16.mlir \
+  --iree-hal-target-device=vulkan \
+  --iree-vulkan-target=gfx1102 \
+  -o distilgpt2_gfx1102.vmfb
+```
+
+The resulting Vulkan VMFB was 157 MB.
+
+### Vulkan execution
+
+The compiled module exported function `main_graph`.
+
+It executed on the RX 7600 with one input token and one past KV position:
+
+- 15 runtime inputs
+- 12 key and 12 value past-KV tensors
+- One batch
+- Sequence length 1
+- Past length 1
+- Output logits shape `1x1x50257`
+
+A Vulkan run returned finite logits from IREE and the expected output shapes.
+The first real Vulkan inference run succeeded.
+
+The benchmark used repeated 1-step inference:
+
+```text
+mean:   54.1 ms
+median: 55.1 ms
+stddev: 2.05 ms
+rate:   18.5015 steps/s
+```
+
+This benchmark is synthetic but it confirms end-to-end IREE ONNX decode execution
+on the RX 7600. A zero-length past-KV buffer was rejected by Vulkan; a past
+length of one was required for the first execution.
+
+### Assessment
+
+This is the first successful AMD RX 7600 LLM/decoder ONNX execution found in
+this research. It establishes that IREE can:
+
+1. Import a practical decoder-only ONNX model.
+2. Compile it for RDNA3 `gfx1102` Vulkan.
+3. Execute the compiled graph on the RX 7600.
+4. Produce logits and KV-cache-shaped outputs.
+
+The remaining work is a practical chat layer:
+
+- Tokenization
+- Dynamic or fixed-size KV-cache management
+- `main_graph` input construction
+- Greedy or sampling next-token selection
+- Multi-step generation
+- Attention-mask and position-ID updates
+- Benchmarking realistic prefill and decode sequence lengths
+
 ## Integration assessment
 
 IREE has a useful package/runtime footprint for classic ONNX graphs and no
