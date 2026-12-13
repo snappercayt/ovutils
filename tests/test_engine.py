@@ -447,6 +447,19 @@ def test_iree_engine_selects_single_onnx_model(tmp_path) -> None:
     assert _onnx_file(tmp_path) == model.resolve()
 
 
+def test_iree_engine_prefers_int8_model_on_cpu(tmp_path) -> None:
+    from ovutils.iree_engine import _onnx_file
+
+    onnx_dir = tmp_path / "onnx"
+    onnx_dir.mkdir()
+    fp16 = onnx_dir / "model_fp16.onnx"
+    int8 = onnx_dir / "model_int8.onnx"
+    fp16.touch()
+    int8.touch()
+
+    assert _onnx_file(tmp_path, prefer_quantized=True) == int8.resolve()
+
+
 def test_iree_engine_rejects_ambiguous_onnx_directory(tmp_path) -> None:
     from ovutils.iree_engine import _onnx_file
 

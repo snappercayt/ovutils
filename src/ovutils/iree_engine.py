@@ -22,20 +22,25 @@ def _cache_root() -> Path:
     return path
 
 
-def _onnx_file(model_path: str | Path) -> Path:
+def _onnx_file(model_path: str | Path, prefer_quantized: bool = False) -> Path:
     path = Path(model_path)
     if path.is_file():
         if path.suffix.lower() != ".onnx":
             raise RuntimeError(f"IREE requires an ONNX model, got: {path}")
         return path.resolve()
 
-    preferred = [
+    quantized = [
+        "onnx/model_int8.onnx",
+        "onnx/model_quantized.onnx",
+        "onnx/model_uint8.onnx",
+        "onnx/model_q4.onnx",
+        "onnx/model_q4f16.onnx",
+    ]
+    standard = [
         "onnx/model_fp16.onnx",
         "onnx/model.onnx",
-        "onnx/model_q4f16.onnx",
-        "onnx/model_q4.onnx",
-        "onnx/model_quantized.onnx",
     ]
+    preferred = quantized + standard if prefer_quantized else standard + quantized
     for relative in preferred:
         candidate = path / relative
         if candidate.is_file():
@@ -77,7 +82,8 @@ class IREEChatEngine:
             ) from error
 
         self.iree_runtime = iree_runtime
-        self.onnx_path = _onnx_file(model_path)
+        cpu_like = self.device.lower() in {"cpu", "local-task", "llvm"}
+        self.onnx_path = _onnx_file(model_path, prefer_quantized=cpu_like)
         self.onnx_inputs = self._onnx_inputs()
         self.mlir_path, self.vmfb_path = self._prepare_model()
         driver = "vulkan" if self.device.lower() in {"vulkan", "gpu", "auto"} else "local-task"
@@ -214,7 +220,7 @@ class IREEChatEngine:
         except importlib.metadata.PackageNotFoundError:
             compiler_version = "unknown"
         cache = _cache_root() / "iree" / (
-            f"{model_hash}-{target}-iree{compiler_version}-kv-v4"
+            f"{model_hash}-{target}-iree{compiler_version}-kv-v5"
         )
         cache.mkdir(parents=True, exist_ok=True)
         mlir_path = cache / "model.mlir"
