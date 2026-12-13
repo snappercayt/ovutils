@@ -1,4 +1,4 @@
-from tests.iree_chat_harness import extract_prompt, validate_answer
+from ovutils.iree_chat_harness import extract_prompt, validate_answer
 
 
 def test_extract_prompt_prefers_named_prompt_field() -> None:

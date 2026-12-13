@@ -321,20 +321,20 @@ class IREEChatEngine:
             try:
                 from jinja2 import Environment
                 from jinja2.exceptions import TemplateError
-
-                environment = Environment(
-                    trim_blocks=True,
-                    lstrip_blocks=True,
-                )
+            except ImportError:
+                chat_template = None
+            else:
+                environment = Environment(trim_blocks=True, lstrip_blocks=True)
                 template = environment.from_string(chat_template)
-                return template.render(
-                    messages=messages,
-                    add_generation_prompt=True,
-                    bos_token=self.tokenizer_config.get("bos_token"),
-                    eos_token=self.tokenizer_config.get("eos_token"),
-                )
-            except (ImportError, TemplateError, TypeError, ValueError):
-                pass
+                try:
+                    return template.render(
+                        messages=messages,
+                        add_generation_prompt=True,
+                        bos_token=self.tokenizer_config.get("bos_token"),
+                        eos_token=self.tokenizer_config.get("eos_token"),
+                    )
+                except (TemplateError, TypeError, ValueError):
+                    chat_template = None
         parts = []
         for message in messages:
             role = message.get("role", "user")
