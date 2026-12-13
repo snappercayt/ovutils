@@ -280,6 +280,44 @@ IREE support is available only through the optional extra and should be treated
 as experimental. OpenVINO remains the default and is recommended for production
 OpenVINO deployments.
 
+## Research and acknowledgements
+
+ovutils builds on open-source runtimes and model communities whose work made
+this backend research possible:
+
+- [OpenVINO](https://github.com/openvinotoolkit/openvino) and
+  [OpenVINO GenAI](https://github.com/openvinotoolkit/openvino.genai) provide
+  the default CPU, GGUF, Intel GPU, and Intel NPU execution path.
+- [IREE](https://github.com/iree-org/iree) provides the Vulkan/SPIR-V compiler
+  and runtime used by the experimental AMD backend.
+- [Khronos Vulkan](https://www.vulkan.org/) provides the vendor-neutral GPU
+  compute API.
+- [AMD](https://github.com/ROCm) provides Radeon GPU support, while
+  [Mesa RADV](https://gitlab.freedesktop.org/mesa/mesa) provides the open-source
+  Linux Vulkan driver used during RX 7600 testing.
+- [ONNX](https://github.com/onnx/onnx) provides the portable model format used
+  for IREE graph import and evaluation.
+- [Hugging Face Hub](https://github.com/huggingface/huggingface_hub) provides
+  model downloads, revisions, tokenizer assets, and shared caching.
+- [Xenova/distilgpt2](https://huggingface.co/Xenova/distilgpt2) supplied the
+  small decoder-only ONNX graph used for the successful RX 7600 Vulkan
+  compile/execution test.
+- [MLC-LLM](https://github.com/mlc-ai/mlc-llm) and
+  [Apache TVM](https://github.com/apache/tvm) were evaluated as an alternative
+  Vulkan/TVM LLM path.
+- [llama.cpp](https://github.com/ggml-org/llama.cpp) and
+  [stable-diffusion.cpp](https://github.com/leejet/stable-diffusion.cpp) informed
+  Vulkan and HIP/ROCm backend comparisons.
+- [MNN](https://github.com/alibaba/MNN) and
+  [ONNX Runtime](https://github.com/microsoft/onnxruntime) were reviewed as
+  lightweight AMD and ONNX execution alternatives.
+
+IREE and MLC research notes are kept in dedicated branches so implementation
+work can be separated from experimental conclusions:
+
+- [IREE AMD/RX 7600 research branch](https://github.com/snappercayt/ovutils/tree/research/iree-amd-vulkan)
+- [MLC-LLM AMD/RX 7600 research branch](https://github.com/snappercayt/ovutils/tree/research/mlc-llm-amd)
+
 ## Model download cache
 
 Downloaded Hugging Face models use the standard Hugging Face cache:
