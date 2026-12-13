@@ -12,16 +12,22 @@ No virtual environment or project setup is required.
 Install [`uv`](https://docs.astral.sh/uv/getting-started/installation/) and make sure `uvx` is available.
 Python 3.11 through 3.15 is supported.
 
-Start an interactive chat:
+Start with a local OpenVINO GenAI model directory:
 
 ```bash
-uvx ovutils lfm2.5
+uvx ovutils run ./Phi-3.5-mini-instruct-openvino-int4
 ```
 
-You can also use an Hugging Face model ID:
+Then try an OpenVINO-ready Hugging Face repository:
 
 ```bash
-uvx ovutils run Qwen/Qwen2.5-1.5B-Instruct
+uvx ovutils run OpenVINO/Phi-3.5-mini-instruct-int4-ov
+```
+
+GGUF is also supported when you already have a local file:
+
+```bash
+uvx ovutils run ./model.gguf
 ```
 
 Linux, macOS, and Windows are supported wherever both `uvx` and OpenVINO provide
@@ -32,7 +38,7 @@ compatible wheels. Hardware support depends on the selected OpenVINO device.
 Start a server:
 
 ```bash
-uvx ovutils serve lfm2.5
+uvx ovutils serve OpenVINO/Phi-3.5-mini-instruct-int4-ov
 ```
 
 It listens on `http://127.0.0.1:8000` by default.
@@ -41,7 +47,7 @@ It listens on `http://127.0.0.1:8000` by default.
 curl http://127.0.0.1:8000/v1/chat/completions \
   -H "Content-Type: application/json" \
   -d '{
-    "model": "lfm2.5",
+    "model": "OpenVINO/Phi-3.5-mini-instruct-int4-ov",
     "messages": [{"role": "user", "content": "Hello"}],
     "stream": false
   }'
@@ -59,23 +65,25 @@ Both chat and text completion endpoints support `stream: true`.
 Run the terminal chat and API together with the same loaded model:
 
 ```bash
-uvx ovutils serve lfm2.5 --host 127.0.0.1 --port 8000 --chat
+uvx ovutils serve OpenVINO/Phi-3.5-mini-instruct-int4-ov \
+  --host 127.0.0.1 --port 8000 --chat
 ```
 
 ## Common options
 
 ```bash
 # Select CPU or another available OpenVINO device
-uvx ovutils run lfm2.5 --device GPU
+uvx ovutils run OpenVINO/Phi-3.5-mini-instruct-int4-ov --device GPU
 
 # Use a local OpenVINO model directory
-uvx ovutils run ./my-openvino-model --device CPU
+uvx ovutils run ./Phi-3.5-mini-instruct-openvino-int4 --device CPU
 
 # Use a local GGUF file
 uvx ovutils run ./model.gguf --device GPU
 
 # Custom API address
-uvx ovutils serve lfm2.5 --host 0.0.0.0 --port 8000
+uvx ovutils serve OpenVINO/Phi-3.5-mini-instruct-int4-ov \
+  --host 0.0.0.0 --port 8000
 ```
 
 For a gated Hugging Face repository:
@@ -111,7 +119,7 @@ Extras are installed only when explicitly requested.
 Adds Rich Markdown and Prompt Toolkit input with command history:
 
 ```bash
-uvx "ovutils[tui]" lfm2.5
+uvx "ovutils[tui]" OpenVINO/Phi-3.5-mini-instruct-int4-ov
 ```
 
 The base command falls back to standard terminal input and output.
@@ -138,9 +146,9 @@ uvx "ovutils[export]" export OpenBMB/MiniCPM5-2B \
 ### Vision, audio, or everything
 
 ```bash
-uvx "ovutils[vision]" gemma4
-uvx "ovutils[audio]" whisper
-uvx "ovutils[all]" gemma4
+uvx "ovutils[vision]" OpenVINO/Phi-3.5-vision-instruct-int4-ov
+uvx "ovutils[audio]" OpenVINO/whisper-large-v3-int4-ov
+uvx "ovutils[all]" OpenVINO/Phi-3.5-vision-instruct-int4-ov
 ```
 
 ## Model behavior
@@ -189,7 +197,8 @@ uvx --from huggingface-hub hf cache rm --help
 Before installing or testing a version that has not reached PyPI:
 
 ```bash
-uvx --from git+https://github.com/snappercayt/ovutils ovutils lfm2.5
+uvx --from git+https://github.com/snappercayt/ovutils \
+  ovutils OpenVINO/Phi-3.5-mini-instruct-int4-ov
 ```
 
 ## Development
