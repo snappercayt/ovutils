@@ -47,3 +47,19 @@ def test_engine_uses_native_chat_template(tmp_path, monkeypatch) -> None:
     chat_engine = engine.ChatEngine(tmp_path / "model.xml", "CPU")
     prompt = chat_engine.format_messages([{"role": "user", "content": "Hello"}])
     assert prompt == "user:Hello"
+
+
+def test_root_shorthand_is_dispatched_as_run(monkeypatch) -> None:
+    called: dict[str, str] = {}
+
+    monkeypatch.setattr(
+        "ovutils.cli.run_chat",
+        lambda model, device, max_tokens: called.update(
+            {"model": model, "device": device, "max_tokens": str(max_tokens)}
+        ),
+    )
+    from ovutils.cli import main
+
+    main(["lfm2.5"])
+
+    assert called == {"model": "lfm2.5", "device": "CPU", "max_tokens": "512"}

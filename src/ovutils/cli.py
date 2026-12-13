@@ -249,6 +249,29 @@ def build_parser() -> argparse.ArgumentParser:
 
 def main(argv: list[str] | None = None) -> None:
     argv = sys.argv[1:] if argv is None else argv
+    subcommands = {"run", "serve", "chat", "setup", "export"}
+    if argv and argv[0] not in subcommands and not argv[0].startswith("-"):
+        if "/" in argv[0] and shutil.which("optimum-cli"):
+            model = resolve_model_name(argv[0])
+            repo_id = model.rstrip("/") + "-openvino"
+            export_args = argparse.Namespace(
+                model=model,
+                output=".openvino-model",
+                task="text-generation-with-past",
+                weight_format="int4",
+                device=None,
+                revision=None,
+                trust_remote_code=False,
+                export_arg=[],
+                push_to_hub=True,
+                repo_id=repo_id,
+                private=False,
+                token=None,
+            )
+            run_export(export_args)
+            return
+        argv = ["run", *argv]
+
     parser = build_parser()
     args = parser.parse_args(argv)
 
