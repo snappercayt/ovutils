@@ -22,7 +22,9 @@ def export_model(
     extra_args = list(extra_args)
     for argument in extra_args:
         if "=" not in argument:
-            raise ValueError(f"Extra OpenVINO export flag must use KEY=VALUE: {argument}")
+            raise ValueError(
+                f"Extra OpenVINO export flag must use KEY=VALUE: {argument}"
+            )
 
     optimum = shutil.which("optimum-cli")
     if optimum is None:
@@ -32,9 +34,13 @@ def export_model(
 
     output.mkdir(parents=True, exist_ok=True)
     command = [
-        optimum, "export", "openvino",
-        "--model", model,
-        "--task", task,
+        optimum,
+        "export",
+        "openvino",
+        "--model",
+        model,
+        "--task",
+        task,
     ]
     if weight_format:
         command.extend(["--weight-format", weight_format])

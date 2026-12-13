@@ -42,6 +42,8 @@ def cache_path(repo_id: str) -> Path:
 
 
 def is_openvino_model(path: Path) -> bool:
+    if path.is_file() and path.suffix.lower() == ".gguf":
+        return True
     return (path / "openvino_model.xml").is_file() or any(path.glob("openvino_*.xml"))
 
 
@@ -53,17 +55,28 @@ def download_model(model: str, revision: str | None = None) -> Path:
 
     repo_id = model
     allow = [
-        "*.xml", "*.bin", "*.json", "*.safetensors", "*.model",
-        "*.txt", "*.tiktoken", "tokenizer.model", "merges.txt",
-        "vocab.json", "config.json", "generation_config.json",
+        "*.xml",
+        "*.bin",
+        "*.json",
+        "*.safetensors",
+        "*.model",
+        "*.txt",
+        "*.tiktoken",
+        "tokenizer.model",
+        "merges.txt",
+        "vocab.json",
+        "config.json",
+        "generation_config.json",
     ]
     downloaded = None
     try:
-        downloaded = Path(snapshot_download(
-            repo_id=repo_id,
-            revision=revision,
-            allow_patterns=allow,
-        ))
+        downloaded = Path(
+            snapshot_download(
+                repo_id=repo_id,
+                revision=revision,
+                allow_patterns=allow,
+            )
+        )
     except Exception as first_error:
         # Friendly names and newly released models may exist under an
         # OpenVINO-specific repository name rather than the original repo.
@@ -72,17 +85,21 @@ def download_model(model: str, revision: str | None = None) -> Path:
             if candidate == repo_id:
                 continue
             try:
-                downloaded = Path(snapshot_download(
-                    repo_id=candidate,
-                    revision=revision,
-                    allow_patterns=allow,
-                ))
+                downloaded = Path(
+                    snapshot_download(
+                        repo_id=candidate,
+                        revision=revision,
+                        allow_patterns=allow,
+                    )
+                )
                 repo_id = candidate
                 break
             except (HfHubHTTPError, OSError):
                 continue
         if downloaded is None:
-            raise RuntimeError(f"Could not download Hugging Face model: {repo_id}") from first_error
+            raise RuntimeError(
+                f"Could not download Hugging Face model: {repo_id}"
+            ) from first_error
     if is_openvino_model(downloaded):
         return downloaded
 
@@ -98,10 +115,12 @@ def list_openvino_candidates(repo_id: str) -> list[str]:
             limit=20,
         )
         candidates = [model.id for model in models]
-        candidates.sort(key=lambda item: (
-            "openvino" not in item.lower(),
-            "lfm" not in item.lower(),
-        ))
+        candidates.sort(
+            key=lambda item: (
+                "openvino" not in item.lower(),
+                "lfm" not in item.lower(),
+            )
+        )
         return candidates
     except (HfHubHTTPError, OSError):
         return []
@@ -116,14 +135,17 @@ def convert_to_openvino(repo_id: str, source: Path) -> Path:
     optimum = shutil.which("optimum-cli")
     if optimum is None:
         raise ImportError(
-            "This model requires conversion. Re-run with: "
-            'uvx "ovutils[export]" <model>'
+            'This model requires conversion. Re-run with: uvx "ovutils[export]" <model>'
         )
 
     command = [
-        optimum, "export", "openvino",
-        "--model", str(source),
-        "--task", "text-generation-with-past",
+        optimum,
+        "export",
+        "openvino",
+        "--model",
+        str(source),
+        "--task",
+        "text-generation-with-past",
         str(output),
     ]
     print("Converting model to OpenVINO IR (first run only)...")

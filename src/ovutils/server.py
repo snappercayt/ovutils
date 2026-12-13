@@ -62,7 +62,9 @@ def create_app(engine: EngineProtocol, model_name: str) -> FastAPI:
                 "object": "chat.completion.chunk",
                 "created": int(time.time()),
                 "model": model_name,
-                "choices": [{"index": 0, "delta": {"content": text}, "finish_reason": None}],
+                "choices": [
+                    {"index": 0, "delta": {"content": text}, "finish_reason": None}
+                ],
             }
             yield f"data: {json.dumps(payload)}\n\n"
         yield "data: [DONE]\n\n"
@@ -80,7 +82,9 @@ def create_app(engine: EngineProtocol, model_name: str) -> FastAPI:
 
     @app.post("/v1/chat/completions", response_model=None)
     def chat(request: ChatRequest):
-        messages = [message.model_dump(exclude_none=True) for message in request.messages]
+        messages = [
+            message.model_dump(exclude_none=True) for message in request.messages
+        ]
         request_id = f"chatcmpl-{uuid.uuid4().hex}"
         if request.stream:
             events = engine.stream(
@@ -99,11 +103,13 @@ def create_app(engine: EngineProtocol, model_name: str) -> FastAPI:
             "object": "chat.completion",
             "created": int(time.time()),
             "model": model_name,
-            "choices": [{
-                "index": 0,
-                "message": {"role": "assistant", "content": text},
-                "finish_reason": "stop",
-            }],
+            "choices": [
+                {
+                    "index": 0,
+                    "message": {"role": "assistant", "content": text},
+                    "finish_reason": "stop",
+                }
+            ],
             "usage": {"prompt_tokens": 0, "completion_tokens": 0, "total_tokens": 0},
         }
 
@@ -115,6 +121,7 @@ def create_app(engine: EngineProtocol, model_name: str) -> FastAPI:
             events = engine.stream(
                 messages, request.max_tokens, request.temperature, request.top_p
             )
+
             def text_sse() -> Iterator[str]:
                 for text in events:
                     payload = {
@@ -126,6 +133,7 @@ def create_app(engine: EngineProtocol, model_name: str) -> FastAPI:
                     }
                     yield f"data: {json.dumps(payload)}\n\n"
                 yield "data: [DONE]\n\n"
+
             return StreamingResponse(text_sse(), media_type="text/event-stream")
         text = engine.generate(
             messages, request.max_tokens, request.temperature, request.top_p

@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import os
+import threading
 from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
@@ -11,7 +13,38 @@ class ChatEngine:
     def __init__(self, model_path: str | Path, device: str = "CPU"):
         self.model_path = str(model_path)
         self.device = device
-        self.pipeline = ov_genai.LLMPipeline(self.model_path, device)
+        cache_dir = Path(
+            os.environ.get(
+                "OVUTILS_CACHE_DIR",
+                Path.home() / ".cache" / "ovutils" / "cl_cache",
+            )
+        )
+        cache_dir.mkdir(parents=True, exist_ok=True)
+        os.environ["CACHE_DIR"] = str(cache_dir)
+        if self.model_path.lower().endswith(".gguf"):
+            os.environ["GGUF_READER"] = "FRONTEND"
+
+        self.lock = threading.Lock()
+        properties = {"CACHE_DIR": str(cache_dir)}
+        try:
+            self.pipeline = ov_genai.LLMPipeline(
+                self.model_path,
+                device,
+                properties=properties,
+            )
+        except TypeError:
+            try:
+                self.pipeline = ov_genai.LLMPipeline(
+                    self.model_path,
+                    device,
+                    config=properties,
+                )
+            except TypeError:
+                self.pipeline = ov_genai.LLMPipeline(
+                    self.model_path,
+                    device,
+                    properties,
+                )
         self.tokenizer = getattr(self.pipeline, "get_tokenizer", lambda: None)()
 
     def generation_config(
@@ -51,7 +84,8 @@ class ChatEngine:
     ) -> str:
         prompt = self.format_messages(messages)
         config = self.generation_config(max_new_tokens, temperature, top_p)
-        return str(self.pipeline.generate(prompt, config))
+        with self.lock:
+            return str(self.pipeline.generate(prompt, config))
 
     def stream(
         self,
@@ -72,10 +106,11 @@ class ChatEngine:
                 return False
 
         streamer = Streamer()
-        try:
-            self.pipeline.generate(prompt, config, streamer)
-        except TypeError:
-            # Compatibility for OpenVINO GenAI builds whose Python API expects
-            # a callable streamer rather than a streamer object.
-            self.pipeline.generate(prompt, config, streamer.write)
+        with self.lock:
+            try:
+                self.pipeline.generate(prompt, config, streamer)
+            except TypeError:
+                # Compatibility for OpenVINO GenAI builds whose Python API expects
+                # a callable streamer rather than a streamer object.
+                self.pipeline.generate(prompt, config, streamer.write)
         yield from streamer.queue

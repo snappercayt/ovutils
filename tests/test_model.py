@@ -1,4 +1,6 @@
-from ovutils.model import resolve_model_name
+from pathlib import Path
+
+from ovutils.model import is_openvino_model, resolve_model_name
 
 
 def test_resolves_lfm_alias() -> None:
@@ -13,3 +15,9 @@ def test_preserves_huggingface_id() -> None:
 
 def test_resolves_hf_prefix() -> None:
     assert resolve_model_name("hf:org/model") == "org/model"
+
+
+def test_local_gguf_is_supported(tmp_path: Path) -> None:
+    gguf = tmp_path / "model.gguf"
+    gguf.touch()
+    assert is_openvino_model(gguf)

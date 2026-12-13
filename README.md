@@ -60,6 +60,24 @@ Hugging Face repositories do not require conversion or a PyTorch/CUDA stack.
 
 Set `HF_TOKEN` for gated Hugging Face models.
 
+## Shared model and local GGUF support
+
+Terminal chat and the HTTP server share a single `LLMPipeline` instance.
+Generation requests are serialized with a process lock so model weights are
+loaded once.
+
+OpenVINO GPU compiled kernels are cached in
+`~/.cache/ovutils/cl_cache`. Override the cache directory with
+`OVUTILS_CACHE_DIR`.
+
+A local GGUF file is supported directly:
+
+```bash
+uvx ovutils run ./model.gguf --device GPU
+```
+
+Passing `.gguf` sets `GGUF_READER=FRONTEND` automatically for OpenVINO 2026.5+.
+
 ## Releases
 
 Create and push a version tag to publish an `ovutils` release:

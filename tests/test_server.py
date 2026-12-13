@@ -21,8 +21,11 @@ def test_models_endpoint() -> None:
 
 def test_chat_completion() -> None:
     app = create_app(FakeEngine(), "test/model")
-    response = TestClient(app).post("/v1/chat/completions", json={
-        "messages": [{"role": "user", "content": "Hi"}],
-    })
+    response = TestClient(app).post(
+        "/v1/chat/completions",
+        json={
+            "messages": [{"role": "user", "content": "Hi"}],
+        },
+    )
     assert response.status_code == 200
     assert response.json()["choices"][0]["message"]["content"] == "hello"

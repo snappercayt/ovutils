@@ -20,10 +20,12 @@ def terminal_console():
         rich_console = importlib.import_module("rich.console")
         return rich_console.Console()
     except ImportError:
+
         class BasicConsole:
             def print(self, *values, **kwargs) -> None:
                 text = " ".join(str(value) for value in values)
                 print(text)
+
         return BasicConsole()
 
 
@@ -56,18 +58,24 @@ def run_setup() -> None:
         default=config.hf_token or "",
     ).strip()
     config.hf_token = token or None
-    config.default_device = ask(
-        "Default OpenVINO device",
-        default=config.default_device,
-    ).strip().upper()
+    config.default_device = (
+        ask(
+            "Default OpenVINO device",
+            default=config.default_device,
+        )
+        .strip()
+        .upper()
+    )
     config.default_host = ask(
         "Default server host",
         default=config.default_host,
     ).strip()
-    config.default_port = int(ask(
-        "Default server port",
-        default=str(config.default_port),
-    ))
+    config.default_port = int(
+        ask(
+            "Default server port",
+            default=str(config.default_port),
+        )
+    )
 
     while True:
         alias = ask("Model alias (Enter to finish)", default="")
@@ -120,7 +128,9 @@ def run_export(args: argparse.Namespace) -> None:
 def load_engine(model: str, device: str) -> tuple[ChatEngine, str]:
     model_name = resolve_model_name(model)
     console = terminal_console()
-    console.print(f"[bold]Loading[/bold] [cyan]{model_name}[/cyan] on [cyan]{device}[/cyan]")
+    console.print(
+        f"[bold]Loading[/bold] [cyan]{model_name}[/cyan] on [cyan]{device}[/cyan]"
+    )
     model_path = download_model(model_name)
     engine = ChatEngine(model_path, device)
     console.print(f"[green]Ready[/green]: {model_path}")
@@ -181,30 +191,35 @@ def build_parser() -> argparse.ArgumentParser:
     chat.add_argument("--max-tokens", type=int, default=512)
 
     setup = sub.add_parser("setup", help="Configure Hugging Face and local defaults")
-    setup.add_argument("--non-interactive", action="store_true",
-                       help=argparse.SUPPRESS)
+    setup.add_argument("--non-interactive", action="store_true", help=argparse.SUPPRESS)
 
     export = sub.add_parser("export", help="Export a Hugging Face model to OpenVINO")
     export.add_argument("model", help="Hugging Face model ID or local alias")
-    export.add_argument("-o", "--output",
-                        default=".openvino-model",
-                        help="Local output directory")
-    export.add_argument("--task",
-                        default="text-generation-with-past")
-    export.add_argument("--weight-format",
-                        choices=["fp32", "fp16", "int8", "int4"],
-                        help="OpenVINO model weight format")
-    export.add_argument("--device",
-                        help="Export-time OpenVINO device hint")
+    export.add_argument(
+        "-o", "--output", default=".openvino-model", help="Local output directory"
+    )
+    export.add_argument("--task", default="text-generation-with-past")
+    export.add_argument(
+        "--weight-format",
+        choices=["fp32", "fp16", "int8", "int4"],
+        help="OpenVINO model weight format",
+    )
+    export.add_argument("--device", help="Export-time OpenVINO device hint")
     export.add_argument("--revision")
     export.add_argument("--trust-remote-code", action="store_true")
-    export.add_argument("--export-arg", action="append", default=[],
-                        metavar="KEY=VALUE",
-                        help="Pass an additional --KEY VALUE flag to optimum-cli")
-    export.add_argument("--push-to-hub", action="store_true",
-                        help="Upload the exported model to Hugging Face")
-    export.add_argument("--repo-id",
-                        help="Hugging Face destination repository")
+    export.add_argument(
+        "--export-arg",
+        action="append",
+        default=[],
+        metavar="KEY=VALUE",
+        help="Pass an additional --KEY VALUE flag to optimum-cli",
+    )
+    export.add_argument(
+        "--push-to-hub",
+        action="store_true",
+        help="Upload the exported model to Hugging Face",
+    )
+    export.add_argument("--repo-id", help="Hugging Face destination repository")
     export.add_argument("--private", action="store_true")
     export.add_argument("--token")
 
