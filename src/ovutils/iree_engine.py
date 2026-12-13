@@ -105,6 +105,7 @@ class IREEChatEngine:
 
         self.tokenizer = self._load_tokenizer()
         self.config = self._load_config()
+        self.tokenizer_config = self._load_tokenizer_config()
         hidden_size = int(
             self.config.get(
                 "hidden_size",
@@ -155,6 +156,20 @@ class IREEChatEngine:
         if root.is_file():
             root = root.parent
         config_path = root / "config.json"
+        if not config_path.is_file():
+            return {}
+        try:
+            return json.loads(config_path.read_text(encoding="utf-8"))
+        except (json.JSONDecodeError, OSError):
+            return {}
+
+    def _load_tokenizer_config(self) -> dict[str, Any]:
+        import json
+
+        root = Path(self.model_path)
+        if root.is_file():
+            root = root.parent
+        config_path = root / "tokenizer_config.json"
         if not config_path.is_file():
             return {}
         try:
@@ -293,12 +308,33 @@ class IREEChatEngine:
         return mlir_path, vmfb_path
 
     def format_messages(self, messages: list[dict[str, str]]) -> str:
+        chat_template = self.tokenizer_config.get("chat_template")
+        if not isinstance(chat_template, str):
+            chat_template = None
+        if chat_template:
+            try:
+                from jinja2 import Environment
+                from jinja2.exceptions import TemplateError
+
+                environment = Environment(
+                    trim_blocks=True,
+                    lstrip_blocks=True,
+                )
+                template = environment.from_string(chat_template)
+                return template.render(
+                    messages=messages,
+                    add_generation_prompt=True,
+                    bos_token=self.tokenizer_config.get("bos_token"),
+                    eos_token=self.tokenizer_config.get("eos_token"),
+                )
+            except (ImportError, TemplateError, TypeError, ValueError):
+                pass
         parts = []
         for message in messages:
             role = message.get("role", "user")
             content = message.get("content", "")
-            parts.append(f"{role}: {content}")
-        parts.append("assistant:")
+            parts.append(f"{role.capitalize()}: {content}")
+        parts.append("Assistant:")
         return "\n".join(parts)
 
     def _encode(self, text: str) -> list[int]:
@@ -310,7 +346,10 @@ class IREEChatEngine:
 
     def _decode(self, token_ids: list[int]) -> str:
         if self.tokenizer is not None:
-            return self.tokenizer.decode(token_ids)
+            return self.tokenizer.decode(
+                token_ids,
+                skip_special_tokens=True,
+            )
         return "".join(chr(token_id) for token_id in token_ids if token_id < 256)
 
     def _sample(self, logits: Any, temperature: float, top_p: float) -> int:
@@ -358,6 +397,28 @@ class IREEChatEngine:
             "temperature": temperature,
             "top_p": top_p,
         }
+
+    def _eos_ids(self) -> set[int]:
+        eos_ids: set[int] = set()
+        eos_value = self.config.get(
+            "eos_token_id",
+            self.tokenizer_config.get("eos_token_id"),
+        )
+        if isinstance(eos_value, int):
+            eos_ids.add(eos_value)
+        elif isinstance(eos_value, list):
+            eos_ids.update(int(value) for value in eos_value)
+        elif isinstance(eos_value, str) and self.tokenizer is not None:
+            eos_ids.update(
+                int(token_id)
+                for token_id in self.tokenizer.encode(
+                    eos_value,
+                    add_special_tokens=False,
+                ).ids
+            )
+        eos_ids.add(50256)
+        eos_ids.discard(0)
+        return eos_ids
 
     def generate(
         self,
@@ -410,18 +471,7 @@ class IREEChatEngine:
         }
 
         generated: list[int] = []
-        eos_value = self.config.get("eos_token_id")
-        eos_ids: set[int] = set()
-        if isinstance(eos_value, int):
-            eos_ids.add(eos_value)
-        elif isinstance(eos_value, list):
-            eos_ids.update(
-                int(value)
-                for value in eos_value
-                if isinstance(value, int)
-            )
-        eos_ids.add(50256)
-        eos_ids.discard(0)
+        eos_ids = self._eos_ids()
 
         with self.lock:
             for step in range(max_new_tokens):

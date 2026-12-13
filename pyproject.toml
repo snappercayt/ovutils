@@ -41,6 +41,7 @@ iree = [
   "iree-base-compiler[onnx]>=3.14",
   "iree-base-runtime>=3.14",
   "tokenizers>=0.21",
+  "jinja2>=3.1",
 ]
 vision = [
   "pillow>=10.0.0",

@@ -387,6 +387,39 @@ def test_iree_engine_missing_compiler_tools(tmp_path, monkeypatch) -> None:
         engine_instance._prepare_model()
 
 
+def test_iree_engine_uses_chat_template(tmp_path) -> None:
+    from ovutils.iree_engine import IREEChatEngine
+
+    engine_instance = IREEChatEngine.__new__(IREEChatEngine)
+    engine_instance.tokenizer_config = {
+        "chat_template": (
+            "{% for message in messages %}"
+            "{{ message['role'] }}:{{ message['content'] }}\n"
+            "{% endfor %}"
+            "{% if add_generation_prompt %}assistant:{% endif %}"
+        ),
+        "bos_token": None,
+        "eos_token": "<|im_end|>",
+    }
+
+    prompt = engine_instance.format_messages(
+        [{"role": "user", "content": "Hello"}]
+    )
+
+    assert prompt == "user:Hello\nassistant:"
+
+
+def test_iree_engine_uses_model_eos_tokens(tmp_path) -> None:
+    from ovutils.iree_engine import IREEChatEngine
+
+    engine_instance = IREEChatEngine.__new__(IREEChatEngine)
+    engine_instance.config = {"eos_token_id": [151643, 151645]}
+    engine_instance.tokenizer_config = {}
+    engine_instance.tokenizer = None
+
+    assert engine_instance._eos_ids() == {50256, 151643, 151645}
+
+
 def test_iree_engine_reads_grouped_query_attention_config(tmp_path) -> None:
     from ovutils.iree_engine import IREEChatEngine
 
@@ -442,6 +475,7 @@ def test_iree_engine_fake_one_token_generation() -> None:
     engine_instance.n_layer = 6
     engine_instance.head_dim = 64
     engine_instance.config = {"eos_token_id": 50256}
+    engine_instance.tokenizer_config = {}
     engine_instance.tokenizer = None
     engine_instance.onnx_inputs = [
         ("input_ids", 7),
