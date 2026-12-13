@@ -168,8 +168,23 @@ def test_run_chat_prints_valid_assistant_markup(monkeypatch) -> None:
             printed.extend(str(value) for value in values)
 
     class FakeEngine:
-        def generate(self, messages, max_tokens):
+        def generate(
+            self,
+            messages,
+            max_new_tokens=512,
+            temperature=0.7,
+            top_p=0.9,
+        ):
             return "Hello!"
+
+        def stream(
+            self,
+            messages,
+            max_new_tokens=512,
+            temperature=0.7,
+            top_p=0.9,
+        ):
+            yield "Hello!"
 
     answers = iter(["Hi", "/exit"])
     monkeypatch.setattr(cli, "terminal_console", lambda: FakeConsole())
@@ -257,3 +272,48 @@ def test_search_devices_lists_only_discovered_devices(monkeypatch) -> None:
 
     assert any("--device CPU" in value for value in printed)
     assert not any("--device GPU" in value for value in printed)
+
+
+def test_create_engine_defaults_to_openvino(tmp_path, monkeypatch) -> None:
+    captured: list[tuple[str, str]] = []
+
+    class FakeOpenVinoEngine:
+        def __init__(self, model_path, device):
+            captured.append((str(model_path), device))
+
+    monkeypatch.setattr(engine, "ChatEngine", FakeOpenVinoEngine)
+
+    result = engine.create_engine(tmp_path / "model.xml", "CPU")
+
+    assert isinstance(result, FakeOpenVinoEngine)
+    assert captured == [(str(tmp_path / "model.xml"), "CPU")]
+
+
+def test_create_engine_rejects_unknown_backend(tmp_path) -> None:
+    with pytest.raises(
+        RuntimeError,
+        match=r"Unknown backend 'mlc'. Available backends: openvino, iree.",
+    ):
+        engine.create_engine(tmp_path / "model.onnx", "Vulkan", backend="mlc")
+
+
+def test_run_command_accepts_backend(monkeypatch) -> None:
+    from ovutils.cli import build_parser
+
+    args = build_parser().parse_args(
+        ["run", "Xenova/distilgpt2", "--backend", "iree", "--device", "Vulkan"]
+    )
+
+    assert args.backend == "iree"
+    assert args.device == "Vulkan"
+
+
+def test_iree_engine_targets_rx7600() -> None:
+    from ovutils.iree_engine import IREEChatEngine
+
+    target = IREEChatEngine.__new__(IREEChatEngine)
+    target.device = "rx7600"
+    assert target._target() == "gfx1102"
+
+    target.device = "Vulkan"
+    assert target._target() == "rdna3"

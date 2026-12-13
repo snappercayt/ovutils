@@ -8,28 +8,19 @@ import shutil
 import sys
 import threading
 from pathlib import Path
-from typing import Protocol
 
 import uvicorn
 
 from . import __version__
 from .config import load_config, save_config
-from .engine import ChatEngine, discover_devices
+from .engine import ChatEngineProtocol, create_engine, discover_devices
 from .model import (
     download_model,
+    download_onnx_model,
     resolve_model_name,
     search_models,
 )
 from .server import create_app
-
-
-class ChatEngineProtocol(Protocol):
-    def generate(
-        self,
-        messages: list[dict[str, str]],
-        max_tokens: int,
-        /,
-    ) -> str: ...
 
 
 def terminal_console():
@@ -152,16 +143,25 @@ def load_engine(
     model: str,
     device: str,
     *,
+    backend: str = "openvino",
     revision: str | None = None,
     token: str | None = None,
-) -> tuple[ChatEngine, str]:
+) -> tuple[ChatEngineProtocol, str]:
     model_name = resolve_model_name(model)
     console = terminal_console()
     console.print(
-        f"[bold]Loading[/bold] [cyan]{model_name}[/cyan] on [cyan]{device}[/cyan]"
+        f"[bold]Loading[/bold] [cyan]{model_name}[/cyan] "
+        f"with [cyan]{backend}[/cyan] on [cyan]{device}[/cyan]"
     )
-    model_path = download_model(model_name, revision=revision, token=token)
-    engine = ChatEngine(model_path, device)
+    if backend.lower() == "iree":
+        model_path = download_onnx_model(
+            model_name,
+            revision=revision,
+            token=token,
+        )
+    else:
+        model_path = download_model(model_name, revision=revision, token=token)
+    engine = create_engine(model_path, device, backend=backend)
     console.print(f"[green]Ready[/green]: {model_path}")
     return engine, model_name
 
@@ -171,6 +171,7 @@ def run_chat(
     device: str,
     max_tokens: int,
     *,
+    backend: str = "openvino",
     engine: ChatEngineProtocol | None = None,
     model_name: str | None = None,
     api_host: str | None = None,
@@ -182,6 +183,7 @@ def run_chat(
         engine, model_name = load_engine(
             model,
             device,
+            backend=backend,
             revision=revision,
             token=token,
         )
@@ -285,6 +287,11 @@ def build_parser() -> argparse.ArgumentParser:
     run = sub.add_parser("run", help="Start an interactive chat")
     run.add_argument("model", help="Hugging Face model ID or alias")
     run.add_argument("--device", default="CPU")
+    run.add_argument(
+        "--backend",
+        choices=("openvino", "iree"),
+        default="openvino",
+    )
     run.add_argument("--max-tokens", type=int, default=512)
     run.add_argument("--revision")
     run.add_argument("--token")
@@ -294,6 +301,11 @@ def build_parser() -> argparse.ArgumentParser:
     serve.add_argument("--host", default="127.0.0.1")
     serve.add_argument("--port", type=int, default=8000)
     serve.add_argument("--device", default="CPU")
+    serve.add_argument(
+        "--backend",
+        choices=("openvino", "iree"),
+        default="openvino",
+    )
     serve.add_argument("--max-tokens", type=int, default=512)
     serve.add_argument("--revision")
     serve.add_argument("--token")
@@ -306,6 +318,11 @@ def build_parser() -> argparse.ArgumentParser:
     chat = sub.add_parser("chat", help="Alias for run")
     chat.add_argument("model")
     chat.add_argument("--device", default="CPU")
+    chat.add_argument(
+        "--backend",
+        choices=("openvino", "iree"),
+        default="openvino",
+    )
     chat.add_argument("--max-tokens", type=int, default=512)
     chat.add_argument("--revision")
     chat.add_argument("--token")
@@ -361,6 +378,11 @@ def build_parser() -> argparse.ArgumentParser:
     # Positional model shorthand: ovutils lfm2.5
     parser.add_argument("model_shorthand", nargs="?", help=argparse.SUPPRESS)
     parser.add_argument("--device", default="CPU")
+    parser.add_argument(
+        "--backend",
+        choices=("openvino", "iree"),
+        default="openvino",
+    )
     parser.add_argument("--max-tokens", type=int, default=512)
     parser.add_argument("--version", action="version", version=f"%(prog)s {__version__}")
     return parser
@@ -411,6 +433,7 @@ def main(argv: list[str] | None = None) -> None:
                 args.model,
                 args.device,
                 args.max_tokens,
+                backend=args.backend,
                 revision=args.revision,
                 token=args.token,
             )
@@ -458,6 +481,7 @@ def main(argv: list[str] | None = None) -> None:
             engine, model_name = load_engine(
                 args.model,
                 args.device,
+                backend=args.backend,
                 revision=args.revision,
                 token=args.token,
             )
@@ -487,6 +511,7 @@ def main(argv: list[str] | None = None) -> None:
                 args.model,
                 args.device,
                 args.max_tokens,
+                backend=args.backend,
                 engine=engine,
                 model_name=model_name,
                 api_host=args.host,

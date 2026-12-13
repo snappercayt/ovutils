@@ -1,0 +1,371 @@
+from __future__ import annotations
+
+import hashlib
+import importlib
+import os
+import shutil
+import subprocess
+import threading
+from collections.abc import Iterator
+from pathlib import Path
+from typing import Any
+
+
+def _cache_root() -> Path:
+    root = os.environ.get(
+        "OVUTILS_CACHE_DIR",
+        Path.home() / ".cache" / "ovutils",
+    )
+    path = Path(root).expanduser()
+    path.mkdir(parents=True, exist_ok=True)
+    return path
+
+
+def _onnx_file(model_path: str | Path) -> Path:
+    path = Path(model_path)
+    if path.is_file():
+        if path.suffix.lower() != ".onnx":
+            raise RuntimeError(f"IREE requires an ONNX model, got: {path}")
+        return path.resolve()
+
+    preferred = [
+        "onnx/model_fp16.onnx",
+        "onnx/model.onnx",
+        "onnx/model_q4f16.onnx",
+        "onnx/model_q4.onnx",
+        "onnx/model_quantized.onnx",
+    ]
+    for relative in preferred:
+        candidate = path / relative
+        if candidate.is_file():
+            return candidate.resolve()
+    candidates = sorted(path.rglob("*.onnx"))
+    if len(candidates) == 1:
+        return candidates[0].resolve()
+    raise RuntimeError(
+        "IREE could not select a unique ONNX graph. "
+        "Pass a direct .onnx file or a repository containing model_fp16.onnx."
+    )
+
+
+class IREEChatEngine:
+    def __init__(self, model_path: str | Path, device: str = "Vulkan"):
+        self.model_path = str(model_path)
+        self.device = device.strip()
+        self.lock = threading.Lock()
+
+        try:
+            iree_runtime = importlib.import_module("iree.runtime")
+        except ImportError as error:
+            raise RuntimeError(
+                'IREE support is not installed. Re-run with: '
+                'uvx "ovutils[iree]"'
+            ) from error
+
+        self.iree_runtime = iree_runtime
+        self.onnx_path = _onnx_file(model_path)
+        self.mlir_path, self.vmfb_path = self._prepare_model()
+        driver = "vulkan" if self.device.lower() in {"vulkan", "gpu", "auto"} else "local-task"
+
+        try:
+            self.bound_module = iree_runtime.load_vm_flatbuffer_file(
+                str(self.vmfb_path),
+                driver=driver,
+            )
+        except Exception as error:
+            raise RuntimeError(
+                f"Could not load IREE model on {self.device}: {error}"
+            ) from error
+
+        function_names = [
+            name
+            for name in self.bound_module.vm_module.function_names
+            if name not in {"__init"} and not name.endswith("$async")
+        ]
+        preferred = "main_graph" if "main_graph" in function_names else None
+        self.function_name = preferred or (function_names[0] if function_names else None)
+        if self.function_name is None:
+            raise RuntimeError("IREE compiled module exports no callable function")
+        self.function = getattr(self.bound_module, self.function_name)
+
+        self.tokenizer = self._load_tokenizer()
+        self.config = self._load_config()
+        self.n_layer = int(self.config.get("n_layer", self.config.get("num_hidden_layers", 6)))
+        self.n_head = int(self.config.get("n_head", self.config.get("num_attention_heads", 12)))
+        self.head_dim = int(
+            self.config.get("head_dim", self.config.get("head_size", 64))
+        )
+
+    def _load_config(self) -> dict[str, Any]:
+        import json
+
+        root = Path(self.model_path)
+        if root.is_file():
+            root = root.parent
+        config_path = root / "config.json"
+        if not config_path.is_file():
+            return {}
+        try:
+            return json.loads(config_path.read_text(encoding="utf-8"))
+        except (json.JSONDecodeError, OSError):
+            return {}
+
+    def _load_tokenizer(self) -> Any:
+        root = Path(self.model_path)
+        if root.is_file():
+            root = root.parent
+        tokenizer_path = root / "tokenizer.json"
+        if not tokenizer_path.is_file():
+            return None
+        try:
+            tokenizers = importlib.import_module("tokenizers")
+            Tokenizer = tokenizers.Tokenizer
+
+            return Tokenizer.from_file(str(tokenizer_path))
+        except ImportError:
+            return None
+        except (AttributeError, OSError, RuntimeError, TypeError, ValueError):
+            return None
+
+    def _target(self) -> str:
+        normalized = self.device.lower()
+        if normalized in {"gfx1102", "rx7600", "7600"}:
+            return "gfx1102"
+        if normalized in {"cpu", "local-task", "llvm"}:
+            return "llvm-cpu"
+        return "rdna3"
+
+    def _prepare_model(self) -> tuple[Path, Path]:
+        digest = hashlib.sha256()
+        with self.onnx_path.open("rb") as model_file:
+            for chunk in iter(lambda: model_file.read(1024 * 1024), b""):
+                digest.update(chunk)
+        model_hash = digest.hexdigest()[:16]
+        target = self._target()
+        cache = _cache_root() / "iree" / f"{model_hash}-{target}"
+        cache.mkdir(parents=True, exist_ok=True)
+        mlir_path = cache / "model.mlir"
+        vmfb_path = cache / "model.vmfb"
+        if vmfb_path.is_file():
+            return mlir_path, vmfb_path
+
+        importer = shutil.which("iree-import-onnx")
+        compiler = shutil.which("iree-compile")
+        if importer is None or compiler is None:
+            raise RuntimeError(
+                'IREE compiler tools are unavailable. Re-run with: '
+                'uvx "ovutils[iree]"'
+            )
+
+        import_command = [
+            importer,
+            str(self.onnx_path),
+            "--opset-version",
+            "14",
+            "-o",
+            str(mlir_path),
+        ]
+        subprocess.run(import_command, check=True, timeout=1200)
+
+        compile_command = [
+            compiler,
+            str(mlir_path),
+            "--iree-hal-target-device=vulkan",
+            "-o",
+            str(vmfb_path),
+        ]
+        if target == "gfx1102":
+            compile_command.insert(
+                3,
+                "--iree-vulkan-target=gfx1102",
+            )
+        elif target == "rdna3":
+            compile_command.insert(
+                3,
+                "--iree-vulkan-target=rdna3",
+            )
+        else:
+            compile_command = [
+                compiler,
+                str(mlir_path),
+                "--iree-hal-target-device=local",
+                "--iree-hal-local-target-device-backends=llvm-cpu",
+                "-o",
+                str(vmfb_path),
+            ]
+        subprocess.run(compile_command, check=True, timeout=1200)
+        return mlir_path, vmfb_path
+
+    def format_messages(self, messages: list[dict[str, str]]) -> str:
+        parts = []
+        for message in messages:
+            role = message.get("role", "user")
+            content = message.get("content", "")
+            parts.append(f"{role}: {content}")
+        parts.append("assistant:")
+        return "\n".join(parts)
+
+    def _encode(self, text: str) -> list[int]:
+        if self.tokenizer is not None:
+            return list(self.tokenizer.encode(text, add_special_tokens=False).ids)
+        if not text:
+            return []
+        return [ord(character) % 50257 for character in text]
+
+    def _decode(self, token_ids: list[int]) -> str:
+        if self.tokenizer is not None:
+            return self.tokenizer.decode(token_ids)
+        return "".join(chr(token_id) for token_id in token_ids if token_id < 256)
+
+    def _sample(self, logits: Any, temperature: float, top_p: float) -> int:
+        import numpy as np
+
+        values = np.asarray(logits, dtype=np.float32).reshape(-1)
+        if temperature <= 0:
+            return int(np.argmax(values))
+        values = values / max(temperature, 1e-6)
+        values -= np.max(values)
+        probabilities = np.exp(values)
+        probabilities /= np.sum(probabilities)
+        if top_p < 1.0:
+            indexes = np.argsort(probabilities)[::-1]
+            sorted_probabilities = probabilities[indexes]
+            cutoff = np.searchsorted(
+                np.cumsum(sorted_probabilities),
+                top_p,
+                side="right",
+            )
+            keep = indexes[: max(1, cutoff + 1)]
+            filtered = np.zeros_like(probabilities)
+            filtered[keep] = probabilities[keep]
+            probabilities = filtered / np.sum(filtered)
+        return int(np.random.choice(len(probabilities), p=probabilities))
+
+    def _host_value(self, value: Any) -> Any:
+        import numpy as np
+
+        if hasattr(value, "to_host"):
+            value = value.to_host()
+        try:
+            return np.asarray(value)
+        except (AttributeError, RuntimeError, TypeError, ValueError):
+            return value
+
+    def generation_config(
+        self,
+        max_new_tokens: int = 512,
+        temperature: float = 0.7,
+        top_p: float = 0.9,
+    ) -> dict[str, Any]:
+        return {
+            "max_new_tokens": max_new_tokens,
+            "temperature": temperature,
+            "top_p": top_p,
+        }
+
+    def generate(
+        self,
+        messages: list[dict[str, str]],
+        max_new_tokens: int = 512,
+        temperature: float = 0.7,
+        top_p: float = 0.9,
+    ) -> str:
+        return "".join(
+            self.stream(
+                messages,
+                max_new_tokens=max_new_tokens,
+                temperature=temperature,
+                top_p=top_p,
+            )
+        )
+
+    def stream(
+        self,
+        messages: list[dict[str, str]],
+        max_new_tokens: int = 512,
+        temperature: float = 0.7,
+        top_p: float = 0.9,
+    ) -> Iterator[str]:
+        import numpy as np
+
+        prompt = self.format_messages(messages)
+        input_ids = self._encode(prompt)
+        if not input_ids:
+            input_ids = [50256]
+
+        past_length = 1
+        sequence_length = len(input_ids)
+        key_values = [
+            np.zeros(
+                (1, self.n_head, past_length, self.head_dim),
+                dtype=np.float32,
+            )
+            for _ in range(self.n_layer * 2)
+        ]
+
+        generated: list[int] = []
+        eos_value = self.config.get("eos_token_id")
+        eos_ids: set[int] = set()
+        if isinstance(eos_value, int):
+            eos_ids.add(eos_value)
+        elif isinstance(eos_value, list):
+            eos_ids.update(
+                int(value)
+                for value in eos_value
+                if isinstance(value, int)
+            )
+        eos_ids.add(50256)
+        eos_ids.discard(0)
+
+        with self.lock:
+            for step in range(max_new_tokens):
+                token_input = np.asarray([input_ids], dtype=np.int64)
+                attention_mask = np.ones(
+                    (1, past_length + sequence_length),
+                    dtype=np.int64,
+                )
+                position_ids = np.arange(
+                    past_length,
+                    past_length + sequence_length,
+                    dtype=np.int64,
+                ).reshape(1, sequence_length)
+                arguments = [token_input]
+                arguments.extend(key_values)
+                arguments.extend([attention_mask, position_ids])
+
+                try:
+                    result = self.function(*arguments)
+                except Exception as error:
+                    raise RuntimeError(
+                        f"IREE generation failed on {self.device}: {error}"
+                    ) from error
+
+                if isinstance(result, (tuple, list)):
+                    values = list(result)
+                else:
+                    values = [result]
+                logits = self._host_value(values[0])
+                next_logits = logits[:, -1, :]
+                next_token = self._sample(
+                    next_logits,
+                    temperature,
+                    top_p,
+                )
+
+                if next_token in eos_ids:
+                    break
+                generated.append(next_token)
+                yield self._decode([next_token])
+
+                present_values = values[1:]
+                if len(present_values) != self.n_layer * 2:
+                    raise RuntimeError(
+                        "IREE model returned unexpected KV-cache outputs"
+                    )
+                key_values = [
+                    self._host_value(value)
+                    for value in present_values
+                ]
+                past_length = past_length + sequence_length
+                sequence_length = 1
+                input_ids = [next_token]

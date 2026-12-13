@@ -37,6 +37,11 @@ export = [
   "torch",
   "torchvision",
 ]
+iree = [
+  "iree-base-compiler[onnx]>=3.14",
+  "iree-base-runtime>=3.14",
+  "tokenizers>=0.21",
+]
 vision = [
   "pillow>=10.0.0",
   "numpy>=1.26.0",
@@ -49,7 +54,7 @@ tui = [
   "rich>=13.9.0",
   "prompt-toolkit>=3.0.48",
 ]
-all = ["ovutils[export,vision,audio,tui]"]
+all = ["ovutils[export,iree,vision,audio,tui]"]
 
 [project.scripts]
 ovutils = "ovutils.cli:main"
