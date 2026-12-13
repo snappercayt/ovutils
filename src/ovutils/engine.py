@@ -7,7 +7,7 @@ import warnings
 from collections.abc import Iterator
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any
+from typing import Any, Protocol
 
 import openvino_genai as ov_genai
 
@@ -209,3 +209,44 @@ class ChatEngine:
                 # a callable streamer rather than a streamer object.
                 self.pipeline.generate(prompt, config, streamer.write)
         yield from streamer.queue
+
+
+def create_engine(
+    model_path: str | Path,
+    device: str = "CPU",
+    *,
+    backend: str = "openvino",
+) -> ChatEngineProtocol:
+    normalized = backend.strip().lower()
+    if normalized == "openvino":
+        return ChatEngine(model_path, device)
+    if normalized == "iree":
+        try:
+            from .iree_engine import IREEChatEngine
+        except ImportError as error:
+            raise RuntimeError(
+                'IREE support is not installed. Re-run with: '
+                'uvx "ovutils[iree]"'
+            ) from error
+        return IREEChatEngine(model_path, device)
+    raise RuntimeError(
+        f"Unknown backend '{backend}'. Available backends: openvino, iree."
+    )
+
+
+class ChatEngineProtocol(Protocol):
+    def generate(
+        self,
+        messages: list[dict[str, str]],
+        max_new_tokens: int = 512,
+        temperature: float = 0.7,
+        top_p: float = 0.9,
+    ) -> str: ...
+
+    def stream(
+        self,
+        messages: list[dict[str, str]],
+        max_new_tokens: int = 512,
+        temperature: float = 0.7,
+        top_p: float = 0.9,
+    ) -> Iterator[str]: ...

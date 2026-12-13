@@ -18,7 +18,7 @@ jobs:
         with:
           version: "latest"
           python-version: "3.11"
-      - run: uv sync --group dev --locked
+      - run: uv sync --extra iree --group dev --locked
       - run: uv run ruff check src tests
       - run: uv run ty check
       - run: uv run pytest -q
@@ -40,6 +40,9 @@ jobs:
       - id: tag
         run: echo "tag=${GITHUB_REF_NAME}" >> "$GITHUB_OUTPUT"
       - run: uv build --sdist --wheel --out-dir dist
+      - run: |
+          cd dist
+          sha256sum * > SHA256SUMS
       - uses: actions/upload-artifact@v4
         with:
           name: distributions

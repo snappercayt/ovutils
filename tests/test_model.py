@@ -1,6 +1,7 @@
 from pathlib import Path
 
 from ovutils.model import (
+    is_onnx_model,
     is_openvino_model,
     parse_model_source,
     resolve_model_name,
@@ -41,3 +42,16 @@ def test_bare_model_defaults_to_huggingface() -> None:
     source = parse_model_source("qwen-coder")
     assert source.kind == "hf"
     assert source.value == "OpenVINO/Qwen2.5-Coder-0.5B-Instruct-int4-ov"
+
+
+def test_onnx_model_file_is_detected(tmp_path: Path) -> None:
+    onnx_file = tmp_path / "model.onnx"
+    onnx_file.touch()
+    assert is_onnx_model(onnx_file)
+
+
+def test_onnx_model_directory_is_detected(tmp_path: Path) -> None:
+    onnx_dir = tmp_path / "onnx"
+    onnx_dir.mkdir()
+    (onnx_dir / "model_fp16.onnx").touch()
+    assert is_onnx_model(tmp_path)

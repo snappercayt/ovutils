@@ -95,6 +95,65 @@ def is_openvino_model(path: Path) -> bool:
     return (path / "openvino_model.xml").is_file() or any(path.glob("openvino_*.xml"))
 
 
+def is_onnx_model(path: Path) -> bool:
+    if path.is_file():
+        return path.suffix.lower() == ".onnx"
+    return any(path.rglob("*.onnx"))
+
+
+def download_onnx_model(
+    model: str,
+    revision: str | None = None,
+    *,
+    token: str | None = None,
+) -> Path:
+    source = parse_model_source(model)
+    if source.kind == "url":
+        raise NotImplementedError(
+            "URL model sources require a download implementation in this release"
+        )
+    model = source.value
+    if source.revision:
+        revision = source.revision
+
+    local = Path(model).expanduser()
+    if local.exists():
+        return local.resolve()
+
+    hf_token = get_hf_token(token)
+    allow = [
+        "onnx/*.onnx",
+        "onnx/*.onnx_data",
+        "onnx/*.onnx_data_*",
+        "config.json",
+        "generation_config.json",
+        "tokenizer.json",
+        "tokenizer_config.json",
+        "merges.txt",
+        "vocab.json",
+        "special_tokens_map.json",
+        "added_tokens.json",
+    ]
+    try:
+        downloaded = Path(
+            snapshot_download(
+                repo_id=model,
+                revision=revision,
+                allow_patterns=allow,
+                token=hf_token,
+            )
+        )
+    except Exception as error:
+        raise RuntimeError(
+            f"Could not download ONNX model: {model}"
+        ) from error
+    if not is_onnx_model(downloaded):
+        raise RuntimeError(
+            f"Hugging Face repository '{model}' does not contain an ONNX model"
+        )
+    return downloaded
+
+
 def download_model(
     model: str,
     revision: str | None = None,

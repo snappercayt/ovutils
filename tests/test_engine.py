@@ -168,8 +168,23 @@ def test_run_chat_prints_valid_assistant_markup(monkeypatch) -> None:
             printed.extend(str(value) for value in values)
 
     class FakeEngine:
-        def generate(self, messages, max_tokens):
+        def generate(
+            self,
+            messages,
+            max_new_tokens=512,
+            temperature=0.7,
+            top_p=0.9,
+        ):
             return "Hello!"
+
+        def stream(
+            self,
+            messages,
+            max_new_tokens=512,
+            temperature=0.7,
+            top_p=0.9,
+        ):
+            yield "Hello!"
 
     answers = iter(["Hi", "/exit"])
     monkeypatch.setattr(cli, "terminal_console", lambda: FakeConsole())
@@ -257,3 +272,162 @@ def test_search_devices_lists_only_discovered_devices(monkeypatch) -> None:
 
     assert any("--device CPU" in value for value in printed)
     assert not any("--device GPU" in value for value in printed)
+
+
+def test_create_engine_defaults_to_openvino(tmp_path, monkeypatch) -> None:
+    captured: list[tuple[str, str]] = []
+
+    class FakeOpenVinoEngine:
+        def __init__(self, model_path, device):
+            captured.append((str(model_path), device))
+
+    monkeypatch.setattr(engine, "ChatEngine", FakeOpenVinoEngine)
+
+    result = engine.create_engine(tmp_path / "model.xml", "CPU")
+
+    assert isinstance(result, FakeOpenVinoEngine)
+    assert captured == [(str(tmp_path / "model.xml"), "CPU")]
+
+
+def test_create_engine_rejects_unknown_backend(tmp_path) -> None:
+    with pytest.raises(
+        RuntimeError,
+        match=r"Unknown backend 'mlc'. Available backends: openvino, iree.",
+    ):
+        engine.create_engine(tmp_path / "model.onnx", "Vulkan", backend="mlc")
+
+
+def test_run_command_accepts_backend(monkeypatch) -> None:
+    from ovutils.cli import build_parser
+
+    args = build_parser().parse_args(
+        ["run", "Xenova/distilgpt2", "--backend", "iree", "--device", "Vulkan"]
+    )
+
+    assert args.backend == "iree"
+    assert args.device == "Vulkan"
+
+
+def test_iree_engine_targets_rx7600() -> None:
+    from ovutils.iree_engine import IREEChatEngine
+
+    target = IREEChatEngine.__new__(IREEChatEngine)
+    target.device = "rx7600"
+    assert target._target() == "gfx1102"
+
+    target.device = "Vulkan"
+    assert target._target() == "rdna3"
+
+
+def test_iree_engine_missing_runtime_has_actionable_error(tmp_path, monkeypatch) -> None:
+    from ovutils import iree_engine
+
+    onnx_file = tmp_path / "model.onnx"
+    onnx_file.touch()
+
+    monkeypatch.setattr(
+        iree_engine.importlib,
+        "import_module",
+        lambda name: (_ for _ in ()).throw(ImportError(name)),
+    )
+
+    with pytest.raises(
+        RuntimeError,
+        match=r"IREE support is not installed",
+    ):
+        iree_engine.IREEChatEngine(onnx_file)
+
+
+def test_iree_engine_missing_compiler_tools(tmp_path, monkeypatch) -> None:
+    from ovutils import iree_engine
+
+    onnx_file = tmp_path / "model.onnx"
+    onnx_file.write_bytes(b"onnx")
+    engine_instance = iree_engine.IREEChatEngine.__new__(
+        iree_engine.IREEChatEngine
+    )
+    engine_instance.model_path = str(tmp_path)
+    engine_instance.onnx_path = onnx_file
+    engine_instance.device = "Vulkan"
+    monkeypatch.setenv("OVUTILS_CACHE_DIR", str(tmp_path / "cache"))
+    monkeypatch.setattr(iree_engine.shutil, "which", lambda name: None)
+
+    with pytest.raises(
+        RuntimeError,
+        match=r"IREE compiler tools are unavailable",
+    ):
+        engine_instance._prepare_model()
+
+
+def test_iree_engine_selects_single_onnx_model(tmp_path) -> None:
+    from ovutils.iree_engine import _onnx_file
+
+    onnx_dir = tmp_path / "onnx"
+    onnx_dir.mkdir()
+    model = onnx_dir / "model_fp16.onnx"
+    model.touch()
+
+    assert _onnx_file(tmp_path) == model.resolve()
+
+
+def test_iree_engine_rejects_ambiguous_onnx_directory(tmp_path) -> None:
+    from ovutils.iree_engine import _onnx_file
+
+    onnx_dir = tmp_path / "onnx"
+    onnx_dir.mkdir()
+    (onnx_dir / "decoder.onnx").touch()
+    (onnx_dir / "encoder.onnx").touch()
+
+    with pytest.raises(
+        RuntimeError,
+        match=r"could not select a unique ONNX graph",
+    ):
+        _onnx_file(tmp_path)
+
+
+def test_iree_engine_fake_one_token_generation() -> None:
+    import numpy as np
+
+    from ovutils.iree_engine import IREEChatEngine
+
+    engine_instance = IREEChatEngine.__new__(IREEChatEngine)
+    engine_instance.lock = threading.Lock()
+    engine_instance.device = "Vulkan"
+    engine_instance.n_head = 12
+    engine_instance.n_layer = 6
+    engine_instance.head_dim = 64
+    engine_instance.config = {"eos_token_id": 50256}
+    engine_instance.tokenizer = None
+
+    captured: list[tuple[object, ...]] = []
+
+    def fake_function(*arguments):
+        captured.append(arguments)
+        logits = np.full((1, 1, 50257), -10.0, dtype=np.float32)
+        logits[:, :, 123] = 10.0
+        present = [
+            np.zeros((1, 12, 2, 64), dtype=np.float32)
+            for _ in range(12)
+        ]
+        return (logits, *present)
+
+    engine_instance.function = fake_function
+    answer = engine_instance.generate(
+        [{"role": "user", "content": "Hi"}],
+        max_new_tokens=1,
+        temperature=0.0,
+        top_p=1.0,
+    )
+
+    assert answer
+    assert len(captured) == 1
+    arguments = captured[0]
+    assert isinstance(arguments[0], np.ndarray)
+    assert isinstance(arguments[1], np.ndarray)
+    assert isinstance(arguments[13], np.ndarray)
+    assert isinstance(arguments[14], np.ndarray)
+    assert arguments[0].shape[0] == 1
+    assert arguments[0].shape[1] >= 1
+    assert arguments[1].shape == (1, 12, 1, 64)
+    assert arguments[13].shape[0] == 1
+    assert arguments[14].shape[0] == 1
