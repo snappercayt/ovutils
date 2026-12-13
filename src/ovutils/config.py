@@ -19,6 +19,10 @@ def config_dir() -> Path:
     custom = os.environ.get("OVUTILS_CONFIG_DIR")
     if custom:
         return Path(custom).expanduser()
+    if os.name == "nt":
+        app_data = os.environ.get("APPDATA")
+        if app_data:
+            return Path(app_data).expanduser() / "ovutils"
     root = os.environ.get("XDG_CONFIG_HOME")
     if root:
         return Path(root).expanduser() / "ovutils"

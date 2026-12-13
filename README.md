@@ -1,165 +1,182 @@
 # ovutils
 
-Zero-config CLI chat and OpenAI-compatible server for OpenVINO GenAI.
+[![PyPI](https://img.shields.io/pypi/v/ovutils)](https://pypi.org/project/ovutils/)
+[![Python](https://img.shields.io/pypi/pyversions/ovutils)](https://pypi.org/project/ovutils/)
+[![License](https://img.shields.io/badge/license-Apache_2.0-blue.svg)](LICENSE)
 
-## Requirements
+Run OpenVINO GenAI models from the terminal or an OpenAI-compatible API.
+No virtual environment or project setup is required.
 
-- Python 3.11–3.15
-- Linux, macOS, or Windows
-- Enough disk space for model weights and converted OpenVINO IR files
+## Quick start
 
-## Install and run
+Install [`uv`](https://docs.astral.sh/uv/getting-started/installation/) and make sure `uvx` is available.
+Python 3.11 through 3.15 is supported.
 
-Run directly from GitHub before PyPI publication:
-
-```bash
-uvx --from git+https://github.com/snappercayt/ovutils ovutils lfm2.5
-```
+Start an interactive chat:
 
 ```bash
 uvx ovutils lfm2.5
 ```
 
-This is shorthand for an interactive chat:
+You can also use an Hugging Face model ID:
 
 ```bash
-uvx ovutils run lfm2.5
-uvx ovutils chat lfm2.5
+uvx ovutils run Qwen/Qwen2.5-1.5B-Instruct
 ```
 
-Use another device or an explicit Hugging Face model:
+Linux, macOS, and Windows are supported wherever both `uvx` and OpenVINO provide
+compatible wheels. Hardware support depends on the selected OpenVINO device.
+
+## OpenAI-compatible API
+
+Start a server:
 
 ```bash
-uvx ovutils run Qwen/Qwen2.5-1.5B-Instruct --device GPU
+uvx ovutils serve lfm2.5
 ```
 
-## OpenAI-compatible server
+It listens on `http://127.0.0.1:8000` by default.
 
 ```bash
-uvx ovutils serve lfm2.5 --host 127.0.0.1 --port 8000
+curl http://127.0.0.1:8000/v1/chat/completions \
+  -H "Content-Type: application/json" \
+  -d '{
+    "model": "lfm2.5",
+    "messages": [{"role": "user", "content": "Hello"}],
+    "stream": false
+  }'
 ```
 
-To chat in the terminal and serve the same OpenAI-compatible API at the same
-time, use:
+Available endpoints:
+
+- `GET /health`
+- `GET /v1/models`
+- `POST /v1/chat/completions`
+- `POST /v1/completions`
+
+Both chat and text completion endpoints support `stream: true`.
+
+Run the terminal chat and API together with the same loaded model:
 
 ```bash
 uvx ovutils serve lfm2.5 --host 127.0.0.1 --port 8000 --chat
 ```
 
-Both interfaces share the same loaded `LLMPipeline` instance. Requests are
-serialized with a thread lock so the model weights are not loaded twice.
-
-Endpoints:
-
-- `GET /v1/models`
-- `POST /v1/chat/completions`
-- `POST /v1/completions`
-- `GET /health`
-
-Example:
+## Common options
 
 ```bash
-curl http://127.0.0.1:8000/v1/chat/completions \
-  -H 'Content-Type: application/json' \
-  -d '{"model":"LiquidAI/LFM2.5-1.2B-Instruct","messages":[{"role":"user","content":"Hello"}],"stream":false}'
-```
+# Select CPU or another available OpenVINO device
+uvx ovutils run lfm2.5 --device GPU
 
-Both OpenAI chat and text completion endpoints support `stream: true`.
+# Use a local OpenVINO model directory
+uvx ovutils run ./my-openvino-model --device CPU
 
-## Model behavior
-
-ovutils resolves aliases and Hugging Face IDs, downloads the repository, and uses
-it directly when it contains `openvino_model.xml`. If the repository contains
-PyTorch or Safetensors weights instead, ovutils requires an external
-`optimum-cli` conversion tool if it is available. Standard OpenVINO-ready
-Hugging Face repositories do not require conversion or a PyTorch/CUDA stack.
-
-Set `HF_TOKEN` for gated Hugging Face models.
-
-## Shared model and local GGUF support
-
-Terminal chat and the HTTP server share a single `LLMPipeline` instance.
-Generation requests are serialized with a process lock so model weights are
-loaded once.
-
-OpenVINO GPU compiled kernels are cached in
-`~/.cache/ovutils/cl_cache`. Override the cache directory with
-`OVUTILS_CACHE_DIR`.
-
-A local GGUF file is supported directly:
-
-```bash
+# Use a local GGUF file
 uvx ovutils run ./model.gguf --device GPU
+
+# Custom API address
+uvx ovutils serve lfm2.5 --host 0.0.0.0 --port 8000
 ```
 
-Passing `.gguf` sets `GGUF_READER=FRONTEND` automatically for OpenVINO 2026.5+.
-
-## Native chat templates
-
-`ChatEngine` uses `pipe.get_tokenizer().apply_chat_template(...)` when the
-selected model provides it. This applies the model-specific architecture
-template automatically; a simple role/content fallback is used if the tokenizer
-does not expose a chat template.
-
-## Releases
-
-Create and push a version tag to publish an `ovutils` release:
+For a gated Hugging Face repository:
 
 ```bash
-git tag v0.2.0
-git push origin v0.2.0
+export HF_TOKEN="hf_..."
+uvx ovutils run org/private-model
 ```
 
-The GitHub Actions release workflow validates, builds wheel and source
-distributions, creates a GitHub Release, and publishes to PyPI through trusted
-publishing.
+On Windows PowerShell, set the token with `$env:HF_TOKEN = "hf_..."`.
 
-Before the first release, configure a PyPI trusted publisher for
-`snappercayt/ovutils`, workflow `release.yml`, and environment `pypi`.
+## Setup and aliases
 
-## Setup and model aliases
-
-Run the interactive setup:
+Configure a Hugging Face token and friendly model aliases:
 
 ```bash
 uvx ovutils setup
 ```
 
-Setup stores the Hugging Face token locally with restrictive permissions and
-allows you to create friendly model aliases in `~/.config/ovutils/config.json`.
-Set `OVUTILS_CONFIG_DIR` to use a different configuration directory.
+Configuration is stored with restricted permissions in:
 
-## Export models to OpenVINO
+- Linux/macOS: `~/.config/ovutils/config.json`
+- Windows: `%APPDATA%\ovutils\config.json`
 
-Install the export extra:
+Set `OVUTILS_CONFIG_DIR` to use another configuration directory.
+
+## Optional features
+
+Extras are installed only when explicitly requested.
+
+### Terminal UI
+
+Adds Rich Markdown and Prompt Toolkit input with command history:
 
 ```bash
-uvx 'ovutils[export]' export OpenBMB/MiniCPM5-2B \
+uvx "ovutils[tui]" lfm2.5
+```
+
+The base command falls back to standard terminal input and output.
+
+### Export raw Hugging Face models
+
+```bash
+uvx "ovutils[export]" export OpenBMB/MiniCPM5-2B \
   --weight-format int4 \
   --push-to-hub \
   --repo-id your-name/MiniCPM5-2B-openvino
 ```
 
-## Lightweight extras
+Forward additional `optimum-cli export openvino` flags with
+`--export-arg KEY=VALUE`:
 
 ```bash
-uvx "ovutils[tui]" lfm2.5
+uvx "ovutils[export]" export OpenBMB/MiniCPM5-2B \
+  --weight-format int4 \
+  --export-arg dataset=wikitext2 \
+  --export-arg ratio=1.0
+```
+
+### Vision, audio, or everything
+
+```bash
 uvx "ovutils[vision]" gemma4
 uvx "ovutils[audio]" whisper
 uvx "ovutils[all]" gemma4
 ```
 
-With the export extra installed, a bare Hugging Face model ID also exports and
-syncs it to Hugging Face:
+## Model behavior
+
+- Hugging Face repository IDs are downloaded automatically.
+- Existing OpenVINO IR and GGUF models are used directly.
+- Raw PyTorch or Safetensors repositories require `ovutils[export]`.
+- Chat requests use the model tokenizer's native `apply_chat_template` when
+  available.
+- Terminal chat and the HTTP server share one `LLMPipeline` instance.
+- Generation requests are serialized to prevent concurrent use of one pipeline.
+
+OpenVINO GPU compiled kernels are cached in `~/.cache/ovutils/cl_cache`.
+Set `OVUTILS_CACHE_DIR` to override the cache location.
+
+Passing a local `.gguf` file sets `GGUF_READER=FRONTEND` automatically for
+OpenVINO 2026.5 and newer.
+
+## Run from GitHub
+
+Before installing or testing a version that has not reached PyPI:
 
 ```bash
-uvx 'ovutils[export]' OpenBMB/MiniCPM5-2B
+uvx --from git+https://github.com/snappercayt/ovutils ovutils lfm2.5
 ```
 
-Additional `optimum-cli export openvino` flags can be forwarded:
+## Development
 
 ```bash
-uvx 'ovutils[export]' export OpenBMB/MiniCPM5-2B \
-  --export-arg dataset=wikitext2 \
-  --export-arg ratio=1.0
+git clone https://github.com/snappercayt/ovutils.git
+cd ovutils
+uv sync --group dev
+uv run pytest
+uv run ruff check src tests
+uv run ty check
+uv build
 ```
+
+Releases are built and published from `v*` tags through GitHub Actions.
