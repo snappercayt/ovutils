@@ -3,6 +3,7 @@ from __future__ import annotations
 import os
 import shutil
 import subprocess
+from dataclasses import dataclass
 from pathlib import Path
 
 from huggingface_hub import HfApi, snapshot_download
@@ -21,19 +22,65 @@ ALIASES = {
 }
 
 
-def resolve_model_name(model: str) -> str:
+@dataclass(frozen=True)
+class ModelSource:
+    kind: str
+    value: str
+    revision: str | None = None
+
+
+def get_hf_token(explicit: str | None = None) -> str | None:
+    if explicit:
+        return explicit
+    env_token = os.environ.get("HF_TOKEN") or os.environ.get("HF_HUB_TOKEN")
+    if env_token:
+        return env_token
+    config_token = load_config().hf_token
+    if config_token:
+        os.environ["HF_TOKEN"] = config_token
+        return config_token
+    return None
+
+
+def parse_model_source(model: str) -> ModelSource:
     model = model.strip()
-    aliases = {**ALIASES, **load_config().aliases}
-    if model in aliases:
-        return aliases[model]
-    if model.startswith("hf:"):
-        return model[3:]
-    if model.startswith(("./", "/")) or os.path.isdir(model):
-        return model
+    alias = ALIASES.get(model)
+    if alias:
+        model = alias
+    else:
+        aliases = load_config().aliases
+        if model in aliases:
+            model = aliases[model]
+
+    revision = None
+    for prefix in ("hf:", "ov:", "gguf:", "file:", "url:"):
+        if model.startswith(prefix):
+            value = model[len(prefix):]
+            if prefix != "file:" and "@" in value:
+                value, revision = value.rsplit("@", 1)
+            kind = "hf" if prefix == "hf:" else prefix[:-1]
+            return ModelSource(kind, value, revision)
+
+    local = Path(model).expanduser()
+    if local.exists():
+        kind = "gguf" if local.suffix.lower() == ".gguf" else "file"
+        return ModelSource(kind, str(local.resolve()))
+    if model.startswith(("./", "/")):
+        return ModelSource("file", model)
     if "/" in model:
-        return model
-    # A bare name is assumed to be a Hugging Face repo name.
-    return model
+        value = model
+        if "@" in value:
+            value, revision = value.rsplit("@", 1)
+        return ModelSource("hf", value, revision)
+    if "@" in model:
+        value, revision = model.rsplit("@", 1)
+        return ModelSource("hf", value, revision)
+    return ModelSource("hf", model, revision)
+
+
+def resolve_model_name(model: str) -> str:
+    source = parse_model_source(model)
+    return source.value
 
 
 def cache_path(repo_id: str) -> Path:
@@ -48,13 +95,31 @@ def is_openvino_model(path: Path) -> bool:
     return (path / "openvino_model.xml").is_file() or any(path.glob("openvino_*.xml"))
 
 
-def download_model(model: str, revision: str | None = None) -> Path:
-    model = resolve_model_name(model)
+def download_model(
+    model: str,
+    revision: str | None = None,
+    *,
+    token: str | None = None,
+) -> Path:
+    source = parse_model_source(model)
+    if source.kind == "url":
+        raise NotImplementedError(
+            "URL model sources require a download implementation in this release"
+        )
+    model = source.value
+    if source.revision:
+        revision = source.revision
+    if source.kind == "gguf":
+        local = Path(model).expanduser()
+        if local.is_file():
+            return local.resolve()
+        raise FileNotFoundError(f"GGUF model not found: {model}")
     local = Path(model).expanduser()
     if local.exists():
         return local.resolve()
 
     repo_id = model
+    hf_token = get_hf_token(token)
     allow = [
         "*.xml",
         "*.bin",
@@ -76,12 +141,13 @@ def download_model(model: str, revision: str | None = None) -> Path:
                 repo_id=repo_id,
                 revision=revision,
                 allow_patterns=allow,
+                token=hf_token,
             )
         )
     except Exception as first_error:
         # Friendly names and newly released models may exist under an
         # OpenVINO-specific repository name rather than the original repo.
-        candidates = list_openvino_candidates(repo_id)
+        candidates = list_openvino_candidates(repo_id, token=hf_token)
         for candidate in candidates:
             if candidate == repo_id:
                 continue
@@ -91,6 +157,7 @@ def download_model(model: str, revision: str | None = None) -> Path:
                         repo_id=candidate,
                         revision=revision,
                         allow_patterns=allow,
+                        token=hf_token,
                     )
                 )
                 repo_id = candidate
@@ -107,10 +174,14 @@ def download_model(model: str, revision: str | None = None) -> Path:
     return convert_to_openvino(repo_id, downloaded)
 
 
-def list_openvino_candidates(repo_id: str) -> list[str]:
+def list_openvino_candidates(
+    repo_id: str,
+    *,
+    token: str | None = None,
+) -> list[str]:
     query = repo_id.split("/")[-1].replace("-Instruct", "")
     try:
-        models = HfApi().list_models(
+        models = HfApi(token=get_hf_token(token)).list_models(
             search=f"{query} OpenVINO",
             pipeline_tag="text-generation",
             limit=20,
@@ -125,6 +196,29 @@ def list_openvino_candidates(repo_id: str) -> list[str]:
         return candidates
     except (HfHubHTTPError, OSError):
         return []
+
+
+def search_models(
+    query: str,
+    *,
+    limit: int = 20,
+    openvino_only: bool = False,
+    token: str | None = None,
+) -> list[str]:
+    hf_token = get_hf_token(token)
+    search = f"{query} OpenVINO" if openvino_only else query
+    try:
+        models = HfApi(token=hf_token).list_models(
+            search=search,
+            pipeline_tag="text-generation",
+            limit=limit,
+        )
+        return [model.id for model in models]
+    except (HfHubHTTPError, OSError):
+        raise RuntimeError(
+            "Could not search Hugging Face models. "
+            "Check your network connection and HF token."
+        )
 
 
 def convert_to_openvino(repo_id: str, source: Path) -> Path:

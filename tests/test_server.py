@@ -29,3 +29,18 @@ def test_chat_completion() -> None:
     )
     assert response.status_code == 200
     assert response.json()["choices"][0]["message"]["content"] == "hello"
+
+
+def test_ollama_tags_endpoint() -> None:
+    response = TestClient(create_app(FakeEngine(), "test/model")).get("/api/tags")
+    assert response.status_code == 200
+    assert response.json()["models"][0]["name"] == "test/model"
+
+
+def test_ollama_generate_endpoint() -> None:
+    response = TestClient(create_app(FakeEngine(), "test/model")).post(
+        "/api/generate",
+        json={"model": "test/model", "prompt": "Hi", "stream": False},
+    )
+    assert response.status_code == 200
+    assert response.json()["response"] == "hello"

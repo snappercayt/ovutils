@@ -72,7 +72,7 @@ def test_root_shorthand_is_dispatched_as_run(monkeypatch) -> None:
 
     monkeypatch.setattr(
         "ovutils.cli.run_chat",
-        lambda model, device, max_tokens: called.update(
+        lambda model, device, max_tokens, **kwargs: called.update(
             {"model": model, "device": device, "max_tokens": str(max_tokens)}
         ),
     )

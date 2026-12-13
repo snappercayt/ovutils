@@ -1,6 +1,10 @@
 from pathlib import Path
 
-from ovutils.model import is_openvino_model, resolve_model_name
+from ovutils.model import (
+    is_openvino_model,
+    parse_model_source,
+    resolve_model_name,
+)
 
 
 def test_resolves_lfm_alias() -> None:
@@ -21,3 +25,19 @@ def test_local_gguf_is_supported(tmp_path: Path) -> None:
     gguf = tmp_path / "model.gguf"
     gguf.touch()
     assert is_openvino_model(gguf)
+
+
+def test_explicit_huggingface_source() -> None:
+    source = parse_model_source("hf:org/model@main")
+    assert (source.kind, source.value, source.revision) == ("hf", "org/model", "main")
+
+
+def test_explicit_openvino_source() -> None:
+    source = parse_model_source("ov:org/model")
+    assert (source.kind, source.value) == ("ov", "org/model")
+
+
+def test_bare_model_defaults_to_huggingface() -> None:
+    source = parse_model_source("qwen-coder")
+    assert source.kind == "hf"
+    assert source.value == "OpenVINO/Qwen2.5-Coder-0.5B-Instruct-int4-ov"

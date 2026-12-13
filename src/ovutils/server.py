@@ -54,6 +54,24 @@ class CompletionRequest(BaseModel):
     stream: bool = False
 
 
+class OllamaChatRequest(BaseModel):
+    model: str | None = None
+    messages: list[ChatMessage] = Field(default_factory=list)
+    stream: bool = True
+    options: dict = Field(default_factory=dict)
+
+
+class OllamaGenerateRequest(BaseModel):
+    model: str | None = None
+    prompt: str
+    stream: bool = True
+    options: dict = Field(default_factory=dict)
+
+
+class OllamaShowRequest(BaseModel):
+    model: str
+
+
 def create_app(engine: EngineProtocol, model_name: str) -> FastAPI:
     app = FastAPI(title="ovutils", version=__version__)
 
@@ -81,6 +99,153 @@ def create_app(engine: EngineProtocol, model_name: str) -> FastAPI:
             "object": "list",
             "data": [{"id": model_name, "object": "model", "owned_by": "ovutils"}],
         }
+
+    @app.get("/api/tags")
+    def ollama_tags() -> dict:
+        now = "1970-01-01T00:00:00Z"
+        return {
+            "models": [
+                {
+                    "name": model_name,
+                    "model": model_name,
+                    "modified_at": now,
+                    "size": 0,
+                    "digest": "sha256:",
+                    "details": {
+                        "format": "openvino",
+                        "family": "ovutils",
+                        "families": ["ovutils"],
+                        "parameter_size": "unknown",
+                        "quantization_level": "unknown",
+                    },
+                }
+            ]
+        }
+
+    @app.post("/api/show")
+    def ollama_show(request: OllamaShowRequest) -> dict:
+        return {
+            "model_info": {
+                "general.architecture": "openvino",
+                "general.name": model_name,
+            },
+            "parameters": "",
+            "template": "{{ .Prompt }}",
+            "details": {
+                "format": "openvino",
+                "family": "ovutils",
+                "families": ["ovutils"],
+                "parameter_size": "unknown",
+                "quantization_level": "unknown",
+            },
+        }
+
+    @app.post("/api/chat")
+    def ollama_chat(request: OllamaChatRequest):
+        messages = [
+            message.model_dump(exclude_none=True) for message in request.messages
+        ]
+        options = request.options
+        max_tokens = int(options.get("num_predict", 512))
+        temperature = float(options.get("temperature", 0.7))
+        top_p = float(options.get("top_p", 0.9))
+
+        def chunks() -> Iterator[str]:
+            if request.stream:
+                for text in engine.stream(
+                    messages, max_tokens, temperature, top_p
+                ):
+                    yield json.dumps(
+                        {
+                            "model": model_name,
+                            "created_at": "1970-01-01T00:00:00Z",
+                            "message": {"role": "assistant", "content": text},
+                            "done": False,
+                        }
+                    ) + "\n"
+                yield json.dumps(
+                    {
+                        "model": model_name,
+                        "created_at": "1970-01-01T00:00:00Z",
+                        "message": {"role": "assistant", "content": ""},
+                        "done": True,
+                        "done_reason": "stop",
+                    }
+                ) + "\n"
+            else:
+                text = engine.generate(
+                    messages, max_tokens, temperature, top_p
+                )
+                yield json.dumps(
+                    {
+                        "model": model_name,
+                        "created_at": "1970-01-01T00:00:00Z",
+                        "message": {"role": "assistant", "content": text},
+                        "done": True,
+                        "done_reason": "stop",
+                    }
+                )
+
+        if request.stream:
+            return StreamingResponse(
+                chunks(),
+                media_type="application/x-ndjson",
+                headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
+            )
+        payload = json.loads(next(iter(chunks())))
+        return payload
+
+    @app.post("/api/generate")
+    def ollama_generate(request: OllamaGenerateRequest):
+        messages = [{"role": "user", "content": request.prompt}]
+        options = request.options
+        max_tokens = int(options.get("num_predict", 512))
+        temperature = float(options.get("temperature", 0.7))
+        top_p = float(options.get("top_p", 0.9))
+
+        def chunks() -> Iterator[str]:
+            if request.stream:
+                for text in engine.stream(
+                    messages, max_tokens, temperature, top_p
+                ):
+                    yield json.dumps(
+                        {
+                            "model": model_name,
+                            "created_at": "1970-01-01T00:00:00Z",
+                            "response": text,
+                            "done": False,
+                        }
+                    ) + "\n"
+                yield json.dumps(
+                    {
+                        "model": model_name,
+                        "created_at": "1970-01-01T00:00:00Z",
+                        "response": "",
+                        "done": True,
+                        "done_reason": "stop",
+                    }
+                ) + "\n"
+            else:
+                text = engine.generate(
+                    messages, max_tokens, temperature, top_p
+                )
+                yield json.dumps(
+                    {
+                        "model": model_name,
+                        "created_at": "1970-01-01T00:00:00Z",
+                        "response": text,
+                        "done": True,
+                        "done_reason": "stop",
+                    }
+                )
+
+        if request.stream:
+            return StreamingResponse(
+                chunks(),
+                media_type="application/x-ndjson",
+                headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
+            )
+        return json.loads(next(iter(chunks())))
 
     @app.post("/v1/chat/completions", response_model=None)
     def chat(request: ChatRequest):

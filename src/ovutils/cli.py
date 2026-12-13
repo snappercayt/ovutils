@@ -15,7 +15,11 @@ import uvicorn
 from . import __version__
 from .config import load_config, save_config
 from .engine import ChatEngine
-from .model import download_model, resolve_model_name
+from .model import (
+    download_model,
+    resolve_model_name,
+    search_models,
+)
 from .server import create_app
 
 
@@ -144,13 +148,19 @@ def run_export(args: argparse.Namespace) -> None:
         console.print(f"[green]Synced[/green]: {url}")
 
 
-def load_engine(model: str, device: str) -> tuple[ChatEngine, str]:
+def load_engine(
+    model: str,
+    device: str,
+    *,
+    revision: str | None = None,
+    token: str | None = None,
+) -> tuple[ChatEngine, str]:
     model_name = resolve_model_name(model)
     console = terminal_console()
     console.print(
         f"[bold]Loading[/bold] [cyan]{model_name}[/cyan] on [cyan]{device}[/cyan]"
     )
-    model_path = download_model(model_name)
+    model_path = download_model(model_name, revision=revision, token=token)
     engine = ChatEngine(model_path, device)
     console.print(f"[green]Ready[/green]: {model_path}")
     return engine, model_name
@@ -163,14 +173,25 @@ def run_chat(
     *,
     engine: ChatEngineProtocol | None = None,
     model_name: str | None = None,
+    api_host: str | None = None,
+    api_port: int | None = None,
+    revision: str | None = None,
+    token: str | None = None,
 ) -> None:
     if engine is None:
-        engine, model_name = load_engine(model, device)
+        engine, model_name = load_engine(
+            model,
+            device,
+            revision=revision,
+            token=token,
+        )
     elif model_name is None:
         model_name = resolve_model_name(model)
     console = terminal_console()
     console.print(f"[bold cyan]ovutils[/bold cyan] chat · {model_name}")
-    console.print("[dim]Type /exit or /quit to leave.[/dim]")
+    console.print(
+        "[dim]Type /help for commands, or /exit or /quit to leave.[/dim]"
+    )
     messages: list[dict[str, str]] = []
     while True:
         try:
@@ -183,6 +204,56 @@ def run_chat(
         if text.strip() == "/clear":
             messages.clear()
             console.print("[dim]Conversation cleared[/dim]")
+            continue
+        command = text.strip()
+        if command == "/help":
+            console.print(
+                "[dim]/status  model and server status\n"
+                "/devices  available OpenVINO devices\n"
+                "/search <query>  search Hugging Face models\n"
+                "/clear  clear chat history\n"
+                "/exit  leave chat[/dim]"
+            )
+            continue
+        if command == "/status":
+            endpoint = (
+                f"http://{api_host}:{api_port}"
+                if api_host and api_port
+                else "not started"
+            )
+            console.print(
+                f"[dim]Model: {model_name}\n"
+                f"Device: {device}\n"
+                f"Server: {endpoint}\n"
+                f"Max tokens: {max_tokens}[/dim]"
+            )
+            continue
+        if command == "/devices":
+            try:
+                openvino_runtime = importlib.import_module("openvino.runtime")
+                core = openvino_runtime.Core()
+                console.print(
+                    "[dim]Available OpenVINO devices: "
+                    + ", ".join(core.available_devices)
+                    + "[/dim]"
+                )
+            except (ImportError, RuntimeError) as error:
+                console.print(f"[dim]Could not list devices: {error}[/dim]")
+            continue
+        if command.startswith("/search"):
+            query = command[len("/search"):].strip()
+            if not query:
+                console.print("[dim]Usage: /search <query>[/dim]")
+                continue
+            try:
+                results = search_models(query, limit=10)
+                console.print(
+                    "[dim]"
+                    + ("\n".join(results) if results else "No models found")
+                    + "[/dim]"
+                )
+            except RuntimeError as error:
+                console.print(f"[dim]{error}[/dim]")
             continue
         messages.append({"role": "user", "content": text})
         console.print("[bold magenta]Assistant[/bold magenta]")
@@ -206,6 +277,8 @@ def build_parser() -> argparse.ArgumentParser:
     run.add_argument("model", help="Hugging Face model ID or alias")
     run.add_argument("--device", default="CPU")
     run.add_argument("--max-tokens", type=int, default=512)
+    run.add_argument("--revision")
+    run.add_argument("--token")
 
     serve = sub.add_parser("serve", help="Start an OpenAI-compatible server")
     serve.add_argument("model", help="Hugging Face model ID or alias")
@@ -213,6 +286,8 @@ def build_parser() -> argparse.ArgumentParser:
     serve.add_argument("--port", type=int, default=8000)
     serve.add_argument("--device", default="CPU")
     serve.add_argument("--max-tokens", type=int, default=512)
+    serve.add_argument("--revision")
+    serve.add_argument("--token")
     serve.add_argument(
         "--chat",
         action="store_true",
@@ -223,6 +298,14 @@ def build_parser() -> argparse.ArgumentParser:
     chat.add_argument("model")
     chat.add_argument("--device", default="CPU")
     chat.add_argument("--max-tokens", type=int, default=512)
+    chat.add_argument("--revision")
+    chat.add_argument("--token")
+
+    search = sub.add_parser("search", help="Search Hugging Face text-generation models")
+    search.add_argument("query")
+    search.add_argument("--limit", type=int, default=20)
+    search.add_argument("--openvino", action="store_true")
+    search.add_argument("--token")
 
     setup = sub.add_parser("setup", help="Configure Hugging Face and local defaults")
     setup.add_argument("--non-interactive", action="store_true", help=argparse.SUPPRESS)
@@ -267,7 +350,7 @@ def build_parser() -> argparse.ArgumentParser:
 
 def main(argv: list[str] | None = None) -> None:
     argv = sys.argv[1:] if argv is None else argv
-    subcommands = {"run", "serve", "chat", "setup", "export"}
+    subcommands = {"run", "serve", "chat", "search", "setup", "export"}
     if argv and argv[0] not in subcommands and not argv[0].startswith("-"):
         if "/" in argv[0] and shutil.which("optimum-cli"):
             model = resolve_model_name(argv[0])
@@ -294,11 +377,37 @@ def main(argv: list[str] | None = None) -> None:
     args = parser.parse_args(argv)
 
     if args.command in {"run", "chat"}:
-        run_chat(args.model, args.device, args.max_tokens)
+        if args.token:
+            os.environ["HF_TOKEN"] = args.token
+        run_chat(
+            args.model,
+            args.device,
+            args.max_tokens,
+            revision=args.revision,
+            token=args.token,
+        )
+    elif args.command == "search":
+        if args.token:
+            os.environ["HF_TOKEN"] = args.token
+        for model_id in search_models(
+            args.query,
+            limit=args.limit,
+            openvino_only=args.openvino,
+            token=args.token,
+        ):
+            console = terminal_console()
+            console.print(model_id)
     elif args.command == "setup":
         run_setup()
     elif args.command == "serve":
-        engine, model_name = load_engine(args.model, args.device)
+        if args.token:
+            os.environ["HF_TOKEN"] = args.token
+        engine, model_name = load_engine(
+            args.model,
+            args.device,
+            revision=args.revision,
+            token=args.token,
+        )
         app = create_app(engine, model_name)
         if args.chat:
             server = uvicorn.Server(
@@ -324,6 +433,10 @@ def main(argv: list[str] | None = None) -> None:
                 args.max_tokens,
                 engine=engine,
                 model_name=model_name,
+                api_host=args.host,
+                api_port=args.port,
+                revision=args.revision,
+                token=args.token,
             )
         else:
             uvicorn.run(

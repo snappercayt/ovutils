@@ -30,6 +30,28 @@ GGUF is also supported when you already have a local file:
 uvx ovutils run ./model.gguf
 ```
 
+Model sources can be explicit:
+
+```bash
+uvx ovutils run hf:org/model
+uvx ovutils run hf:org/model@main
+uvx ovutils run ov:OpenVINO/org-model
+uvx ovutils run gguf:./model.gguf
+uvx ovutils run file:./openvino-model
+```
+
+Bare model names default to Hugging Face.
+
+Search Hugging Face text-generation models:
+
+```bash
+uvx ovutils search qwen
+uvx ovutils search coder --openvino
+```
+
+The configured Hugging Face token or `HF_TOKEN`/`HF_HUB_TOKEN` is used
+automatically for private repositories and model search.
+
 Try a small Intel/OpenVINO model from Hugging Face:
 
 ```bash
@@ -67,6 +89,21 @@ Available endpoints:
 - `POST /v1/completions`
 
 Both chat and text completion endpoints support `stream: true`.
+
+Ollama-compatible API endpoints are also available:
+
+- `GET /api/tags`
+- `POST /api/show`
+- `POST /api/chat`
+- `POST /api/generate`
+
+For example:
+
+```bash
+curl http://127.0.0.1:8000/api/generate \
+  -H "Content-Type: application/json" \
+  -d '{"model":"OpenVINO/Qwen2.5-Coder-0.5B-Instruct-int4-ov","prompt":"Hello","stream":false}'
+```
 
 Run the terminal chat and API together with the same loaded model:
 
