@@ -6,9 +6,9 @@ Promising and worthy of follow-up. IREE successfully detected the RX 7600,
 compiled ONNX graphs for RDNA3/gfx1102 Vulkan targets, executed them on the GPU,
 and benchmarked a 1024x1024 FP32 matmul.
 
-An actual 0.5B LLM was not downloaded or compiled because the current filesystem
-has insufficient free space for the available 555 MB ONNX model plus IREE compiler
-artifacts and model intermediates.
+An available 0.5B ONNX LLM was downloaded and inspected, but it could not reach
+Vulkan compilation. The model relies heavily on Microsoft-specific ONNX custom
+operators, and its MLIR import also exceeded the temporary filesystem budget.
 
 ## Hardware
 
@@ -148,6 +148,44 @@ A follow-up test must:
 6. Measure correctness, prefill, decode, and memory behavior.
 7. Determine whether IREE has a practical KV-cache/chat wrapper or whether
    `ovutils` needs a custom generation loop.
+
+## 0.5B ONNX attempt
+
+The quantized ONNX model was retried after cleanup using:
+
+```text
+onnx-community/Qwen2.5-Coder-0.5B-Instruct
+onnx/model_q4f16.onnx
+```
+
+The ONNX graph was approximately 545 MB and contained:
+
+- 1296 nodes
+- 485 initializers
+- 24 Qwen2 KV-cache layer pairs
+- `com.microsoft` custom operators, including:
+  - `MatMulNBits`
+  - `RotaryEmbedding`
+  - `SkipSimplifiedLayerNormalization`
+  - `MultiHeadAttention`
+- One `SimplifiedLayerNormalization` node whose domain was incorrectly the
+  default ONNX domain
+
+The initial IREE import stopped during ONNX validation because
+`SimplifiedLayerNormalization` was not registered for opset 14.
+
+The single misplaced node was patched to `com.microsoft` in a temporary
+copy. The patched model passed ONNX validation and IREE began importing it.
+Import then exhausted the remaining filesystem space while producing the large
+MLIR representation.
+
+Even before the disk failure, the graph presented a significant IREE
+compatibility concern: most of the Qwen decoder had Microsoft-specific operators
+that require IREE lowering support or conversion to standard ONNX operators.
+A supported decomposition or conversion pass would be required before Vulkan
+compilation.
+
+The test artifacts were removed. Disk space recovered from 1.4 GB to 3.0 GB.
 
 ## Integration assessment
 
