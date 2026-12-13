@@ -387,6 +387,22 @@ def test_iree_engine_missing_compiler_tools(tmp_path, monkeypatch) -> None:
         engine_instance._prepare_model()
 
 
+def test_iree_engine_reads_grouped_query_attention_config(tmp_path) -> None:
+    from ovutils.iree_engine import IREEChatEngine
+
+    (tmp_path / "config.json").write_text(
+        '{"hidden_size": 896, "num_attention_heads": 14, '
+        '"num_key_value_heads": 2, "num_hidden_layers": 24}',
+        encoding="utf-8",
+    )
+    engine_instance = IREEChatEngine.__new__(IREEChatEngine)
+    engine_instance.model_path = str(tmp_path)
+
+    config = engine_instance._load_config()
+
+    assert config["num_key_value_heads"] == 2
+
+
 def test_iree_engine_selects_single_onnx_model(tmp_path) -> None:
     from ovutils.iree_engine import _onnx_file
 
@@ -421,11 +437,22 @@ def test_iree_engine_fake_one_token_generation() -> None:
     engine_instance = IREEChatEngine.__new__(IREEChatEngine)
     engine_instance.lock = threading.Lock()
     engine_instance.device = "Vulkan"
-    engine_instance.n_head = 12
+    engine_instance.n_head = 14
+    engine_instance.n_kv_head = 2
     engine_instance.n_layer = 6
     engine_instance.head_dim = 64
     engine_instance.config = {"eos_token_id": 50256}
     engine_instance.tokenizer = None
+    engine_instance.onnx_inputs = [
+        ("input_ids", 7),
+        ("attention_mask", 7),
+        ("position_ids", 7),
+        *[
+            (f"past_key_values.{index}.{kind}", 1)
+            for index in range(6)
+            for kind in ("key", "value")
+        ],
+    ]
 
     captured: list[tuple[object, ...]] = []
 
@@ -434,7 +461,7 @@ def test_iree_engine_fake_one_token_generation() -> None:
         logits = np.full((1, 1, 50257), -10.0, dtype=np.float32)
         logits[:, :, 123] = 10.0
         present = [
-            np.zeros((1, 12, 2, 64), dtype=np.float32)
+            np.zeros((1, 2, 2, 64), dtype=np.float32)
             for _ in range(12)
         ]
         return (logits, *present)
@@ -451,11 +478,12 @@ def test_iree_engine_fake_one_token_generation() -> None:
     assert len(captured) == 1
     arguments = captured[0]
     assert isinstance(arguments[0], np.ndarray)
-    assert isinstance(arguments[1], np.ndarray)
-    assert isinstance(arguments[13], np.ndarray)
-    assert isinstance(arguments[14], np.ndarray)
+    assert arguments[0].dtype == np.int64
+    assert arguments[1].dtype == np.int64
+    assert arguments[2].dtype == np.int64
     assert arguments[0].shape[0] == 1
     assert arguments[0].shape[1] >= 1
-    assert arguments[1].shape == (1, 12, 1, 64)
-    assert arguments[13].shape[0] == 1
-    assert arguments[14].shape[0] == 1
+    assert arguments[1].shape == (1, 2)
+    assert arguments[2].shape == (1, 1)
+    assert arguments[3].shape == (1, 2, 1, 64)
+    assert arguments[14].shape == (1, 2, 1, 64)
