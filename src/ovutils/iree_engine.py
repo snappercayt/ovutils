@@ -537,10 +537,7 @@ class IREEChatEngine:
                         "IREE model returned unexpected KV-cache outputs"
                     )
                 cache_values = {
-                    name: self._host_value(value).astype(
-                        cache_values[name].dtype,
-                        copy=False,
-                    )
+                    name: value
                     for name, value in zip(cache_names, present_values)
                 }
                 past_length = past_length + sequence_length

@@ -128,7 +128,13 @@ def run_harness(
     validate_backend_dependencies(backend)
     resolved_model = resolve_model_name(model_id)
     model_path = download_onnx_model(resolved_model)
+    setup_started = time.perf_counter()
     engine = create_engine(model_path, device, backend=backend)
+    print(
+        f"SETUP backend={backend} device={device} "
+        f"onnx={getattr(engine, 'onnx_path', model_path)} "
+        f"seconds={time.perf_counter() - setup_started:.2f}"
+    )
 
     if warmup:
         started = time.perf_counter()
