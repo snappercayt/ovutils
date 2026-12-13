@@ -247,7 +247,8 @@ The backend will use Vulkan SPIR-V compilation without ROCm or HIP.
 For a tested DistilGPT-2 ONNX repository:
 
 ```bash
-uvx "ovutils[iree]" run distilgpt2 --backend iree --device Vulkan
+uvx --python 3.13 --from "ovutils[iree]" ovutils run distilgpt2 \
+  --backend iree --device Vulkan
 ```
 
 An ONNX model must expose a compatible decoder graph. OpenVINO IR, GGUF, and
@@ -263,7 +264,7 @@ to remain shared.
 IREE support is experimental and should be installed explicitly:
 
 ```bash
-uvx "ovutils[iree]" run Xenova/distilgpt2 \
+uvx --python 3.13 --from "ovutils[iree]" ovutils run Xenova/distilgpt2 \
   --backend iree --device Vulkan
 ```
 

@@ -123,9 +123,15 @@ def download_onnx_model(
 
     hf_token = get_hf_token(token)
     allow = [
-        "onnx/*.onnx",
-        "onnx/*.onnx_data",
-        "onnx/*.onnx_data_*",
+        "onnx/model_fp16.onnx",
+        "onnx/model_fp16.onnx_data",
+        "onnx/model_fp16.onnx_data_*",
+        "onnx/model.onnx",
+        "onnx/model.onnx_data",
+        "onnx/model.onnx_data_*",
+        "onnx/model_q4f16.onnx",
+        "onnx/model_q4f16.onnx_data",
+        "onnx/model_q4f16.onnx_data_*",
         "config.json",
         "generation_config.json",
         "tokenizer.json",

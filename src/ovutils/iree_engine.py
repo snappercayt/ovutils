@@ -60,7 +60,7 @@ class IREEChatEngine:
         except ImportError as error:
             raise RuntimeError(
                 'IREE support is not installed. Re-run with: '
-                'uvx "ovutils[iree]"'
+                'uvx --python 3.13 --from "ovutils[iree]" ovutils'
             ) from error
 
         self.iree_runtime = iree_runtime
@@ -180,7 +180,7 @@ class IREEChatEngine:
         if importer is None or compiler is None:
             raise RuntimeError(
                 'IREE compiler tools are unavailable. Re-run with: '
-                'uvx "ovutils[iree]"'
+                'uvx --python 3.13 --from "ovutils[iree]" ovutils'
             )
 
         import_command = [

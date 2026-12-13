@@ -2,6 +2,8 @@ from __future__ import annotations
 
 import importlib
 import os
+import sys
+import sysconfig
 import threading
 import warnings
 from collections.abc import Iterator
@@ -226,7 +228,7 @@ def create_engine(
         except ImportError as error:
             raise RuntimeError(
                 'IREE support is not installed. Re-run with: '
-                'uvx "ovutils[iree]"'
+                'uvx --python 3.13 --from "ovutils[iree]" ovutils'
             ) from error
         return IREEChatEngine(model_path, device)
     raise RuntimeError(
@@ -238,6 +240,16 @@ def validate_backend_dependencies(backend: str) -> None:
     normalized = backend.strip().lower()
     if normalized != "iree":
         return
+    gil_disabled = sysconfig.get_config_var("Py_GIL_DISABLED") == 1
+    is_gil_enabled = getattr(sys, "_is_gil_enabled", lambda: True)
+    if gil_disabled or (
+        sys.version_info >= (3, 14) and not is_gil_enabled()
+    ):
+        raise RuntimeError(
+            "IREE does not support the free-threaded Python 3.14 runtime. "
+            "Re-run with standard CPython 3.13: "
+            "uvx --python 3.13 --from 'ovutils[iree]' ovutils ..."
+        )
     missing = []
     for module_name in ("iree.runtime", "iree.compiler", "tokenizers"):
         try:
@@ -247,7 +259,7 @@ def validate_backend_dependencies(backend: str) -> None:
     if missing:
         raise RuntimeError(
             'IREE support is not installed. Re-run with: '
-            'uvx "ovutils[iree]"'
+            'uvx --python 3.13 --from "ovutils[iree]" ovutils'
         )
 
 

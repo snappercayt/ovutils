@@ -311,6 +311,20 @@ def test_validate_backend_dependencies_reports_missing_iree(monkeypatch) -> None
         engine.validate_backend_dependencies("iree")
 
 
+def test_validate_backend_dependencies_rejects_free_threaded_python(monkeypatch) -> None:
+    monkeypatch.setattr(
+        engine.sysconfig,
+        "get_config_var",
+        lambda name: 1,
+    )
+
+    with pytest.raises(
+        RuntimeError,
+        match=r"does not support the free-threaded Python 3.14 runtime",
+    ):
+        engine.validate_backend_dependencies("iree")
+
+
 def test_run_command_accepts_backend(monkeypatch) -> None:
     from ovutils.cli import build_parser
 
