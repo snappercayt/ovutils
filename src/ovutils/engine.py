@@ -5,8 +5,11 @@ import os
 import threading
 import warnings
 from collections.abc import Iterator
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
+
+import openvino_genai as ov_genai
 
 warnings.filterwarnings(
     "ignore",
@@ -14,16 +17,62 @@ warnings.filterwarnings(
     category=RuntimeWarning,
 )
 
-import openvino_genai as ov_genai
+@dataclass(frozen=True)
+class DeviceInfo:
+    name: str
+    full_name: str | None = None
+    optimization_capabilities: tuple[str, ...] = ()
 
 
-def available_devices() -> list[str]:
+def discover_devices() -> list[DeviceInfo]:
     try:
         openvino_runtime = importlib.import_module("openvino")
         core = openvino_runtime.Core()
-        return list(core.available_devices)
+        devices = []
+        for name in core.available_devices:
+            full_name = None
+            capabilities = ()
+            try:
+                full_name = str(core.get_property(name, "FULL_DEVICE_NAME"))
+            except (AttributeError, RuntimeError, TypeError):
+                pass
+            try:
+                values = core.get_property(name, "OPTIMIZATION_CAPABILITIES")
+                capabilities = tuple(str(value) for value in values)
+            except (AttributeError, RuntimeError, TypeError):
+                pass
+            devices.append(DeviceInfo(name, full_name, capabilities))
+        return devices
     except (AttributeError, ImportError, ModuleNotFoundError, RuntimeError):
         return []
+
+
+def compatible_device_selectors() -> list[str]:
+    devices = discover_devices()
+    if not devices:
+        return []
+
+    selectors = []
+    for device in devices:
+        selectors.append(device.name)
+        base = device.name.split(".", 1)[0]
+        if base not in selectors:
+            selectors.append(base)
+
+    names = [device.name for device in devices]
+    if len(names) > 1:
+        selectors.extend(
+            [
+                f"AUTO:{','.join(names)}",
+                f"HETERO:{','.join(names)}",
+                f"MULTI:{','.join(names)}",
+            ]
+        )
+    return selectors
+
+
+def available_devices() -> list[str]:
+    return [device.name for device in discover_devices()]
 
 
 def validate_device(device: str) -> str:
@@ -41,10 +90,17 @@ def validate_device(device: str) -> str:
     if base in devices or any(item.split(".", 1)[0] == base for item in devices):
         return requested
 
+    compatible = compatible_device_selectors()
+    compatible_text = (
+        f"Compatible local selectors: {', '.join(compatible)}."
+        if compatible
+        else "No compatible local devices were discovered."
+    )
     raise RuntimeError(
         f"OpenVINO device '{device}' is unavailable. "
         f"Available devices: {', '.join(devices)}. "
-        "Retry with --device CPU or another available device."
+        f"{compatible_text} "
+        "Retry with an available --device selector."
     )
 
 
@@ -73,8 +129,16 @@ class ChatEngine:
                 if devices
                 else ""
             )
+            compatible = compatible_device_selectors()
+            compatible_text = (
+                f" Compatible local selectors: {', '.join(compatible)}."
+                if compatible
+                else " No compatible local devices were discovered."
+            )
             raise RuntimeError(
                 f"Could not load model on OpenVINO device '{self.device}'.{suffix}"
+                f"{compatible_text} "
+                "Retry with an available --device selector."
             ) from error
         self.tokenizer = getattr(self.pipeline, "get_tokenizer", lambda: None)()
 

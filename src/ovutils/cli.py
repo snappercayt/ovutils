@@ -14,7 +14,7 @@ import uvicorn
 
 from . import __version__
 from .config import load_config, save_config
-from .engine import ChatEngine
+from .engine import ChatEngine, discover_devices
 from .model import (
     download_model,
     resolve_model_name,
@@ -229,16 +229,25 @@ def run_chat(
             )
             continue
         if command == "/devices":
-            try:
-                openvino_runtime = importlib.import_module("openvino")
-                core = openvino_runtime.Core()
+            devices = discover_devices()
+            if devices:
+                lines = []
+                for device_info in devices:
+                    detail = f" - {device_info.full_name}" if device_info.full_name else ""
+                    capabilities = (
+                        f" [{', '.join(device_info.optimization_capabilities)}]"
+                        if device_info.optimization_capabilities
+                        else ""
+                    )
+                    lines.append(
+                        f"{device_info.name}{detail}{capabilities} "
+                        f"(use --device {device_info.name})"
+                    )
+                console.print("[dim]Compatible local devices:\n" + "\n".join(lines) + "[/dim]")
+            else:
                 console.print(
-                    "[dim]Available OpenVINO devices: "
-                    + ", ".join(core.available_devices)
-                    + "[/dim]"
+                    "[dim]No compatible OpenVINO devices were discovered[/dim]"
                 )
-            except (ImportError, RuntimeError) as error:
-                console.print(f"[dim]Could not list devices: {error}[/dim]")
             continue
         if command.startswith("/search"):
             query = command[len("/search"):].strip()
@@ -307,6 +316,15 @@ def build_parser() -> argparse.ArgumentParser:
     search.add_argument("--openvino", action="store_true")
     search.add_argument("--token")
 
+    sub.add_parser(
+        "search-devices",
+        help="Discover compatible devices in the local OpenVINO runtime",
+    )
+    sub.add_parser(
+        "devices",
+        help=argparse.SUPPRESS,
+    )
+
     setup = sub.add_parser("setup", help="Configure Hugging Face and local defaults")
     setup.add_argument("--non-interactive", action="store_true", help=argparse.SUPPRESS)
 
@@ -350,7 +368,16 @@ def build_parser() -> argparse.ArgumentParser:
 
 def main(argv: list[str] | None = None) -> None:
     argv = sys.argv[1:] if argv is None else argv
-    subcommands = {"run", "serve", "chat", "search", "setup", "export"}
+    subcommands = {
+        "run",
+        "serve",
+        "chat",
+        "search",
+        "search-devices",
+        "devices",
+        "setup",
+        "export",
+    }
     if argv and argv[0] not in subcommands and not argv[0].startswith("-"):
         if "/" in argv[0] and shutil.which("optimum-cli"):
             model = resolve_model_name(argv[0])
@@ -401,6 +428,27 @@ def main(argv: list[str] | None = None) -> None:
         ):
             console = terminal_console()
             console.print(model_id)
+    elif args.command in {"search-devices", "devices"}:
+        console = terminal_console()
+        devices = discover_devices()
+        if not devices:
+            console.print(
+                "[yellow]No compatible OpenVINO devices were discovered[/yellow]"
+            )
+            raise SystemExit(1)
+        for device in devices:
+            details = []
+            if device.full_name:
+                details.append(device.full_name)
+            if device.optimization_capabilities:
+                details.append(
+                    "capabilities: " + ", ".join(device.optimization_capabilities)
+                )
+            suffix = f" ({'; '.join(details)})" if details else ""
+            console.print(
+                f"[green]{device.name}[/green]{suffix} "
+                f"--device {device.name}"
+            )
     elif args.command == "setup":
         run_setup()
     elif args.command == "serve":

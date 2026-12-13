@@ -148,10 +148,15 @@ uvx ovutils serve OpenVINO/Phi-3.5-mini-instruct-int4-ov \
 ```
 
 `ovutils` defaults to CPU. Use `/devices` in the terminal chat to inspect
-devices reported by the local OpenVINO runtime. GPU, NPU, `AUTO`, `HETERO:*`,
-and `MULTI:*` devices can be selected explicitly, but unavailable devices
-produce a clear error with the available-device list instead of an OpenVINO
-plugin traceback.
+devices reported by the local OpenVINO runtime, or run:
+
+```bash
+uvx ovutils search-devices
+```
+
+The command lists only devices discovered as available on the local machine,
+including GPU indexes and optimization capabilities. It also prints a usable
+`--device` selector for each option. `devices` is a shorthand alias.
 
 For a gated Hugging Face repository:
 

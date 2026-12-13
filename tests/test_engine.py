@@ -93,13 +93,53 @@ def test_validate_supported_openvino_device(monkeypatch, device) -> None:
 
 def test_validate_unavailable_openvino_device(monkeypatch) -> None:
     monkeypatch.setattr(engine, "available_devices", lambda: ["CPU"])
-    with pytest.raises(RuntimeError, match="Available devices: CPU"):
+    monkeypatch.setattr(
+        engine,
+        "compatible_device_selectors",
+        lambda: ["CPU"],
+    )
+    with pytest.raises(
+        RuntimeError,
+        match=r"Available devices: CPU.*Compatible local selectors: CPU",
+    ):
         engine.validate_device("GPU")
 
 
 @pytest.mark.parametrize("device", ["AUTO", "AUTO:GPU,CPU", "HETERO:GPU,CPU", "MULTI:CPU,GPU"])
 def test_validate_aggregate_openvino_device(device) -> None:
     assert engine.validate_device(device) == device
+
+
+def test_discover_devices_returns_compatible_local_options(monkeypatch) -> None:
+    class FakeCore:
+        available_devices = ("CPU", "GPU.0")
+
+        def get_property(self, name, prop):
+            if prop == "FULL_DEVICE_NAME":
+                return "Local CPU" if name == "CPU" else "Local GPU"
+            if prop == "OPTIMIZATION_CAPABILITIES":
+                return ["FP32", "INT8"]
+            raise RuntimeError(prop)
+
+    class OpenVino:
+        Core = FakeCore
+
+    monkeypatch.setattr(
+        engine.importlib,
+        "import_module",
+        lambda name: OpenVino if name == "openvino" else None,
+    )
+
+    devices = engine.discover_devices()
+    assert [device.name for device in devices] == ["CPU", "GPU.0"]
+    assert engine.compatible_device_selectors() == [
+        "CPU",
+        "GPU.0",
+        "GPU",
+        "AUTO:CPU,GPU.0",
+        "HETERO:CPU,GPU.0",
+        "MULTI:CPU,GPU.0",
+    ]
 
 
 def test_basic_console_strips_rich_markup(monkeypatch, capsys) -> None:
@@ -189,3 +229,31 @@ def test_main_reports_runtime_errors_without_traceback(monkeypatch) -> None:
         cli.main(["chat", "test/model", "--device", "GPU"])
 
     assert any("OpenVINO device 'GPU' is unavailable" in value for value in printed)
+
+
+def test_search_devices_lists_only_discovered_devices(monkeypatch) -> None:
+    from ovutils import cli
+
+    printed: list[str] = []
+
+    class FakeConsole:
+        def print(self, *values, **kwargs) -> None:
+            printed.extend(str(value) for value in values)
+
+    monkeypatch.setattr(cli, "terminal_console", lambda: FakeConsole())
+    monkeypatch.setattr(
+        cli,
+        "discover_devices",
+        lambda: [
+            engine.DeviceInfo(
+                name="CPU",
+                full_name="Local CPU",
+                optimization_capabilities=("FP32", "INT8"),
+            )
+        ],
+    )
+
+    cli.main(["search-devices"])
+
+    assert any("--device CPU" in value for value in printed)
+    assert not any("--device GPU" in value for value in printed)
