@@ -71,6 +71,13 @@ uvx ovutils serve OpenVINO/Phi-3.5-mini-instruct-int4-ov
 
 It listens on `http://127.0.0.1:8000` by default.
 
+This is a lightweight, single-model development and proof-of-concept server.
+It is designed for quick iteration: try models from Hugging Face or local
+OpenVINO files, chat through the terminal or API, and move through ideas quickly.
+It intentionally does not aim to reproduce the scaling, batching, hot-reload,
+metrics, Kubernetes, or classic-model serving features of production model
+servers.
+
 ```bash
 curl http://127.0.0.1:8000/v1/chat/completions \
   -H "Content-Type: application/json" \
@@ -104,6 +111,17 @@ curl http://127.0.0.1:8000/api/generate \
   -H "Content-Type: application/json" \
   -d '{"model":"OpenVINO/Qwen2.5-Coder-0.5B-Instruct-int4-ov","prompt":"Hello","stream":false}'
 ```
+
+## Production model serving
+
+For production deployments, large-model infrastructure, continuous batching,
+classic deep-learning models, Kubernetes, or OpenVINO hardware scaling,
+use [OpenVINO Model Server (OVMS)](https://docs.openvino.ai/2026/model-server/ovms_what_is_openvino_model_server.html).
+
+OVMS provides a production-grade C++ server with Docker and bare-metal
+packages for Linux and Windows. Its first deployment may take more setup and
+time than a lightweight `uvx` proof of concept, but it provides features for
+enterprise serving and Intel-optimized production workloads.
 
 Run the terminal chat and API together with the same loaded model:
 
