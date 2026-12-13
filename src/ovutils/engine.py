@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import importlib
 import os
 import threading
 import warnings
@@ -16,10 +17,41 @@ warnings.filterwarnings(
 import openvino_genai as ov_genai
 
 
+def available_devices() -> list[str]:
+    try:
+        openvino_runtime = importlib.import_module("openvino")
+        core = openvino_runtime.Core()
+        return list(core.available_devices)
+    except (AttributeError, ImportError, ModuleNotFoundError, RuntimeError):
+        return []
+
+
+def validate_device(device: str) -> str:
+    requested = device.strip().upper()
+    if not requested:
+        raise RuntimeError("OpenVINO device cannot be empty")
+    if requested.startswith(("AUTO", "HETERO:", "MULTI:")):
+        return requested
+
+    devices = available_devices()
+    if not devices:
+        return requested
+
+    base = requested.split(".", 1)[0]
+    if base in devices or any(item.split(".", 1)[0] == base for item in devices):
+        return requested
+
+    raise RuntimeError(
+        f"OpenVINO device '{device}' is unavailable. "
+        f"Available devices: {', '.join(devices)}. "
+        "Retry with --device CPU or another available device."
+    )
+
+
 class ChatEngine:
     def __init__(self, model_path: str | Path, device: str = "CPU"):
         self.model_path = str(model_path)
-        self.device = device
+        self.device = validate_device(device)
         cache_dir = Path(
             os.environ.get(
                 "OVUTILS_CACHE_DIR",
@@ -32,7 +64,18 @@ class ChatEngine:
             os.environ["GGUF_READER"] = "FRONTEND"
 
         self.lock = threading.Lock()
-        self.pipeline = ov_genai.LLMPipeline(self.model_path, device)
+        try:
+            self.pipeline = ov_genai.LLMPipeline(self.model_path, self.device)
+        except RuntimeError as error:
+            devices = available_devices()
+            suffix = (
+                f" Available devices: {', '.join(devices)}."
+                if devices
+                else ""
+            )
+            raise RuntimeError(
+                f"Could not load model on OpenVINO device '{self.device}'.{suffix}"
+            ) from error
         self.tokenizer = getattr(self.pipeline, "get_tokenizer", lambda: None)()
 
     def generation_config(

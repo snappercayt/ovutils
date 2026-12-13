@@ -2,6 +2,8 @@ import importlib
 import os
 import threading
 
+import pytest
+
 from ovutils import engine
 
 
@@ -38,14 +40,14 @@ def test_engine_uses_shared_lock_and_gguf_reader(tmp_path, monkeypatch) -> None:
     gguf = tmp_path / "model.gguf"
     gguf.touch()
 
-    chat_engine = engine.ChatEngine(gguf, "GPU")
+    chat_engine = engine.ChatEngine(gguf, "CPU")
 
     assert isinstance(chat_engine.lock, type(threading.Lock()))
     assert os.environ["GGUF_READER"] == "FRONTEND"
     assert os.environ["CACHE_DIR"] == str(tmp_path / "cl_cache")
     assert ConstructorCapturePipeline.constructor_args is not None
     args, kwargs = ConstructorCapturePipeline.constructor_args
-    assert args == (str(gguf), "GPU")
+    assert args == (str(gguf), "CPU")
     assert kwargs == {}
 
 
@@ -81,6 +83,23 @@ def test_root_shorthand_is_dispatched_as_run(monkeypatch) -> None:
     main(["lfm2.5"])
 
     assert called == {"model": "lfm2.5", "device": "CPU", "max_tokens": "512"}
+
+
+@pytest.mark.parametrize("device", ["CPU", "GPU", "NPU", "GPU.0"])
+def test_validate_supported_openvino_device(monkeypatch, device) -> None:
+    monkeypatch.setattr(engine, "available_devices", lambda: ["CPU", "GPU", "GPU.0", "NPU"])
+    assert engine.validate_device(device) == device
+
+
+def test_validate_unavailable_openvino_device(monkeypatch) -> None:
+    monkeypatch.setattr(engine, "available_devices", lambda: ["CPU"])
+    with pytest.raises(RuntimeError, match="Available devices: CPU"):
+        engine.validate_device("GPU")
+
+
+@pytest.mark.parametrize("device", ["AUTO", "AUTO:GPU,CPU", "HETERO:GPU,CPU", "MULTI:CPU,GPU"])
+def test_validate_aggregate_openvino_device(device) -> None:
+    assert engine.validate_device(device) == device
 
 
 def test_basic_console_strips_rich_markup(monkeypatch, capsys) -> None:
@@ -146,3 +165,27 @@ def test_ask_adds_colon_for_prompt_toolkit(monkeypatch) -> None:
 
     assert cli.ask("You") == "Hi"
     assert captured == [("You: ", "")]
+
+
+def test_main_reports_runtime_errors_without_traceback(monkeypatch) -> None:
+    from ovutils import cli
+
+    printed: list[str] = []
+
+    class FakeConsole:
+        def print(self, *values, **kwargs) -> None:
+            printed.extend(str(value) for value in values)
+
+    monkeypatch.setattr(cli, "terminal_console", lambda: FakeConsole())
+    monkeypatch.setattr(
+        cli,
+        "run_chat",
+        lambda *args, **kwargs: (_ for _ in ()).throw(
+            RuntimeError("OpenVINO device 'GPU' is unavailable")
+        ),
+    )
+
+    with pytest.raises(SystemExit, match="1"):
+        cli.main(["chat", "test/model", "--device", "GPU"])
+
+    assert any("OpenVINO device 'GPU' is unavailable" in value for value in printed)

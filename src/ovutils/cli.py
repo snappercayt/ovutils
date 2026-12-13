@@ -230,7 +230,7 @@ def run_chat(
             continue
         if command == "/devices":
             try:
-                openvino_runtime = importlib.import_module("openvino.runtime")
+                openvino_runtime = importlib.import_module("openvino")
                 core = openvino_runtime.Core()
                 console.print(
                     "[dim]Available OpenVINO devices: "
@@ -379,13 +379,17 @@ def main(argv: list[str] | None = None) -> None:
     if args.command in {"run", "chat"}:
         if args.token:
             os.environ["HF_TOKEN"] = args.token
-        run_chat(
-            args.model,
-            args.device,
-            args.max_tokens,
-            revision=args.revision,
-            token=args.token,
-        )
+        try:
+            run_chat(
+                args.model,
+                args.device,
+                args.max_tokens,
+                revision=args.revision,
+                token=args.token,
+            )
+        except RuntimeError as error:
+            terminal_console().print(f"[bold red]Error[/bold red]: {error}")
+            raise SystemExit(1) from None
     elif args.command == "search":
         if args.token:
             os.environ["HF_TOKEN"] = args.token
@@ -402,12 +406,16 @@ def main(argv: list[str] | None = None) -> None:
     elif args.command == "serve":
         if args.token:
             os.environ["HF_TOKEN"] = args.token
-        engine, model_name = load_engine(
-            args.model,
-            args.device,
-            revision=args.revision,
-            token=args.token,
-        )
+        try:
+            engine, model_name = load_engine(
+                args.model,
+                args.device,
+                revision=args.revision,
+                token=args.token,
+            )
+        except RuntimeError as error:
+            terminal_console().print(f"[bold red]Error[/bold red]: {error}")
+            raise SystemExit(1) from None
         app = create_app(engine, model_name)
         if args.chat:
             server = uvicorn.Server(
@@ -467,6 +475,10 @@ def main(argv: list[str] | None = None) -> None:
             )
             run_export(export_args)
         else:
-            run_chat(args.model_shorthand, args.device, args.max_tokens)
+            try:
+                run_chat(args.model_shorthand, args.device, args.max_tokens)
+            except RuntimeError as error:
+                terminal_console().print(f"[bold red]Error[/bold red]: {error}")
+                raise SystemExit(1) from None
     else:
         parser.print_help()
