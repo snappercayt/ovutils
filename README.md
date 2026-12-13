@@ -60,6 +60,22 @@ Hugging Face repositories do not require conversion or a PyTorch/CUDA stack.
 
 Set `HF_TOKEN` for gated Hugging Face models.
 
+## Releases
+
+Create and push a version tag to publish an `ovutils` release:
+
+```bash
+git tag v0.1.0
+git push origin v0.1.0
+```
+
+The GitHub Actions release workflow validates, builds wheel and source
+distributions, creates a GitHub Release, and publishes to PyPI through trusted
+publishing.
+
+Before the first release, configure a PyPI trusted publisher for
+`snappercayt/ovutils`, workflow `release.yml`, and environment `pypi`.
+
 ## Setup and model aliases
 
 Run the interactive setup:
