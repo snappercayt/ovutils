@@ -2,9 +2,16 @@ from __future__ import annotations
 
 import os
 import threading
+import warnings
 from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
+
+warnings.filterwarnings(
+    "ignore",
+    message=r".*global interpreter lock \(GIL\).*",
+    category=RuntimeWarning,
+)
 
 import openvino_genai as ov_genai
 

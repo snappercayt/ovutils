@@ -1,3 +1,4 @@
+import importlib
 import os
 import threading
 
@@ -63,3 +64,19 @@ def test_root_shorthand_is_dispatched_as_run(monkeypatch) -> None:
     main(["lfm2.5"])
 
     assert called == {"model": "lfm2.5", "device": "CPU", "max_tokens": "512"}
+
+
+def test_basic_console_strips_rich_markup(monkeypatch, capsys) -> None:
+    from ovutils.cli import terminal_console
+
+    original_import_module = importlib.import_module
+
+    def missing_rich(name):
+        if name.startswith("rich"):
+            raise ImportError(name)
+        return original_import_module(name)
+
+    monkeypatch.setattr("ovutils.cli.importlib.import_module", missing_rich)
+    terminal_console().print("[bold]Loading[/bold] [cyan]model[/cyan]")
+
+    assert capsys.readouterr().out == "Loading model\n"

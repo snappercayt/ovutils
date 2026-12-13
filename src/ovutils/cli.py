@@ -3,6 +3,7 @@ from __future__ import annotations
 import argparse
 import importlib
 import os
+import re
 import shutil
 import sys
 import threading
@@ -25,6 +26,7 @@ def terminal_console():
         class BasicConsole:
             def print(self, *values, **kwargs) -> None:
                 text = " ".join(str(value) for value in values)
+                text = re.sub(r"\[/?[a-z][a-z ]*\]", "", text)
                 print(text)
 
         return BasicConsole()
@@ -243,7 +245,7 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("model_shorthand", nargs="?", help=argparse.SUPPRESS)
     parser.add_argument("--device", default="CPU")
     parser.add_argument("--max-tokens", type=int, default=512)
-    parser.add_argument("--version", action="version", version="%(prog)s 0.2.0")
+    parser.add_argument("--version", action="version", version="%(prog)s 0.2.1")
     return parser
 
 
