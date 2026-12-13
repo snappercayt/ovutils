@@ -22,6 +22,8 @@ jobs:
       - run: uv run ruff check src tests
       - run: uv run ty check
       - run: uv run pytest -q
+        env:
+          OVUTILS_RELEASE_SMOKE: "1"
 
   build:
     name: Build

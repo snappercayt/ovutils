@@ -245,7 +245,7 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("model_shorthand", nargs="?", help=argparse.SUPPRESS)
     parser.add_argument("--device", default="CPU")
     parser.add_argument("--max-tokens", type=int, default=512)
-    parser.add_argument("--version", action="version", version="%(prog)s 0.2.1")
+    parser.add_argument("--version", action="version", version="%(prog)s 0.2.2")
     return parser
 
 

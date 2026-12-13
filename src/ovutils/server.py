@@ -53,7 +53,7 @@ class CompletionRequest(BaseModel):
 
 
 def create_app(engine: EngineProtocol, model_name: str) -> FastAPI:
-    app = FastAPI(title="ovutils", version="0.2.1")
+    app = FastAPI(title="ovutils", version="0.2.2")
 
     def sse(events: Iterator[str], request_id: str) -> Iterator[str]:
         for text in events:

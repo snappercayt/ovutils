@@ -32,26 +32,7 @@ class ChatEngine:
             os.environ["GGUF_READER"] = "FRONTEND"
 
         self.lock = threading.Lock()
-        properties = {"CACHE_DIR": str(cache_dir)}
-        try:
-            self.pipeline = ov_genai.LLMPipeline(
-                self.model_path,
-                device,
-                properties=properties,
-            )
-        except TypeError:
-            try:
-                self.pipeline = ov_genai.LLMPipeline(
-                    self.model_path,
-                    device,
-                    config=properties,
-                )
-            except TypeError:
-                self.pipeline = ov_genai.LLMPipeline(
-                    self.model_path,
-                    device,
-                    properties,
-                )
+        self.pipeline = ov_genai.LLMPipeline(self.model_path, device)
         self.tokenizer = getattr(self.pipeline, "get_tokenizer", lambda: None)()
 
     def generation_config(

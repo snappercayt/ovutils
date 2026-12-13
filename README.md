@@ -30,6 +30,12 @@ GGUF is also supported when you already have a local file:
 uvx ovutils run ./model.gguf
 ```
 
+Try a small Intel/OpenVINO model from Hugging Face:
+
+```bash
+uvx ovutils run OpenVINO/Qwen2.5-Coder-0.5B-Instruct-int4-ov
+```
+
 Linux, macOS, and Windows are supported wherever both `uvx` and OpenVINO provide
 compatible wheels. Hardware support depends on the selected OpenVINO device.
 

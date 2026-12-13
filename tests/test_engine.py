@@ -19,8 +19,21 @@ class FakePipeline:
         return "hello"
 
 
+class ConstructorCapturePipeline(FakePipeline):
+    constructor_args: tuple[tuple[object, ...], dict[str, object]] | None = None
+
+    def __init__(self, *args, **kwargs):
+        type(self).constructor_args = (args, kwargs)
+        super().__init__(*args, **kwargs)
+
+
 def test_engine_uses_shared_lock_and_gguf_reader(tmp_path, monkeypatch) -> None:
-    monkeypatch.setattr(engine.ov_genai, "LLMPipeline", FakePipeline)
+    ConstructorCapturePipeline.constructor_args = None
+    monkeypatch.setattr(
+        engine.ov_genai,
+        "LLMPipeline",
+        ConstructorCapturePipeline,
+    )
     monkeypatch.setenv("OVUTILS_CACHE_DIR", str(tmp_path / "cl_cache"))
     gguf = tmp_path / "model.gguf"
     gguf.touch()
@@ -30,6 +43,10 @@ def test_engine_uses_shared_lock_and_gguf_reader(tmp_path, monkeypatch) -> None:
     assert isinstance(chat_engine.lock, type(threading.Lock()))
     assert os.environ["GGUF_READER"] == "FRONTEND"
     assert os.environ["CACHE_DIR"] == str(tmp_path / "cl_cache")
+    assert ConstructorCapturePipeline.constructor_args is not None
+    args, kwargs = ConstructorCapturePipeline.constructor_args
+    assert args == (str(gguf), "GPU")
+    assert kwargs == {}
 
 
 def test_engine_uses_native_chat_template(tmp_path, monkeypatch) -> None:
