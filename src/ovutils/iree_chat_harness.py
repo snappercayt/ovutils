@@ -8,7 +8,7 @@ from pathlib import Path
 from typing import Iterable
 
 from ovutils.engine import create_engine, validate_backend_dependencies
-from ovutils.model import download_onnx_model, resolve_model_name
+from ovutils.model import download_model, download_onnx_model, resolve_model_name
 
 
 DEFAULT_PROMPTS = [
@@ -127,7 +127,10 @@ def run_harness(
 ) -> list[HarnessResult]:
     validate_backend_dependencies(backend)
     resolved_model = resolve_model_name(model_id)
-    model_path = download_onnx_model(resolved_model)
+    if backend.lower() == "iree":
+        model_path = download_onnx_model(resolved_model)
+    else:
+        model_path = download_model(resolved_model)
     setup_started = time.perf_counter()
     engine = create_engine(model_path, device, backend=backend)
     print(
@@ -191,6 +194,8 @@ def run_harness(
         )
         results.append(result)
         detail = f"{elapsed:.2f}s {tokens}tok {tokens_per_second:.2f}tok/s"
+        if backend.lower() == "iree" and tokens_per_second < 1.0:
+            detail += " BELOW_USABLE_THRESHOLD"
         if error:
             detail += f" {error}"
         print(f"[{status}] prompt-{index}: {detail}")
