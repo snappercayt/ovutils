@@ -159,6 +159,31 @@ Set `OVUTILS_CACHE_DIR` to override the cache location.
 Passing a local `.gguf` file sets `GGUF_READER=FRONTEND` automatically for
 OpenVINO 2026.5 and newer.
 
+## Model download cache
+
+Downloaded Hugging Face models use the standard Hugging Face cache:
+
+- Linux/macOS: `~/.cache/huggingface/hub`
+- Windows: `%USERPROFILE%\.cache\huggingface\hub`
+- Xet transfer staging: `~/.cache/huggingface/xet` (Linux/macOS)
+
+Set `HF_HOME` to move the Hugging Face cache. ovutils conversion output is
+stored separately below `HF_HOME/ovutils`, and GPU kernel cache remains at
+`~/.cache/ovutils/cl_cache` unless `OVUTILS_CACHE_DIR` is set.
+
+Interrupted downloads are normally kept so they can resume instead of restarting
+from zero. Hugging Face stores download progress in blobs with names ending in
+`.incomplete`, while Xet may keep staging data under `~/.cache/huggingface/xet`.
+ovutils does not automatically delete partial downloads. A failed or interrupted
+download can be restarted by running the same model command again.
+
+Inspect and manage the shared Hugging Face cache:
+
+```bash
+uvx --from huggingface-hub hf cache ls
+uvx --from huggingface-hub hf cache rm --help
+```
+
 ## Run from GitHub
 
 Before installing or testing a version that has not reached PyPI:
