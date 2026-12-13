@@ -239,6 +239,36 @@ Set `OVUTILS_CACHE_DIR` to override the cache location.
 Passing a local `.gguf` file sets `GGUF_READER=FRONTEND` automatically for
 OpenVINO 2026.5 and newer.
 
+## Experimental AMD IREE backend
+
+`ovutils` is preparing a separate IREE backend for AMD GPUs on Linux.
+The backend will use Vulkan SPIR-V compilation without ROCm or HIP.
+
+The proposed CLI shape is:
+
+```bash
+uvx ovutils run onnx-community/distilgpt2 --backend iree --device Vulkan
+```
+
+An ONNX model must expose a compatible decoder graph. OpenVINO IR, GGUF, and
+PyTorch files are not loaded directly by IREE. The IREE backend therefore needs
+the ONNX model and tokenizer to be available locally or downloaded during setup,
+plus a compiled VMFB artifact or an automated first-run compile step.
+
+The first IREE development milestone is a small decoder-only ONNX model with
+explicit KV-cache inputs and outputs. This keeps chat generation separate from
+kernel compilation and allows the existing terminal and HTTP server interfaces
+to remain shared.
+
+At present, IREE support is experimental and under development; it is not yet
+exposed by the `--backend` CLI option. AMD RX 7600 (RDNA3/gfx1102) testing has
+confirmed ONNX import, IREE Vulkan compilation, and one-step DistilGPT-2-style
+decoder execution.
+
+The proposed backend name is `iree`, not `ort-iree`. ONNX Runtime and IREE are
+separate runtimes: ONNX Runtime remains a possible future execution-provider
+integration, while IREE is the Vulkan compiler and runtime target used here.
+
 ## Model download cache
 
 Downloaded Hugging Face models use the standard Hugging Face cache:
