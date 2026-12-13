@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import hashlib
 import importlib
+import importlib.metadata
 import os
 import shutil
 import subprocess
@@ -72,7 +73,7 @@ class IREEChatEngine:
                 str(self.vmfb_path),
                 driver=driver,
             )
-        except Exception as error:
+        except (OSError, RuntimeError, ValueError) as error:
             raise RuntimeError(
                 f"Could not load IREE model on {self.device}: {error}"
             ) from error
@@ -90,10 +91,29 @@ class IREEChatEngine:
 
         self.tokenizer = self._load_tokenizer()
         self.config = self._load_config()
-        self.n_layer = int(self.config.get("n_layer", self.config.get("num_hidden_layers", 6)))
-        self.n_head = int(self.config.get("n_head", self.config.get("num_attention_heads", 12)))
+        hidden_size = int(
+            self.config.get(
+                "hidden_size",
+                self.config.get("n_embd", self.config.get("dim", 768)),
+            )
+        )
+        self.n_layer = int(
+            self.config.get(
+                "n_layer",
+                self.config.get("num_hidden_layers", 6),
+            )
+        )
+        self.n_head = int(
+            self.config.get(
+                "n_head",
+                self.config.get("num_attention_heads", 12),
+            )
+        )
         self.head_dim = int(
-            self.config.get("head_dim", self.config.get("head_size", 64))
+            self.config.get(
+                "head_dim",
+                self.config.get("head_size", hidden_size // max(self.n_head, 1)),
+            )
         )
 
     def _load_config(self) -> dict[str, Any]:
@@ -142,7 +162,13 @@ class IREEChatEngine:
                 digest.update(chunk)
         model_hash = digest.hexdigest()[:16]
         target = self._target()
-        cache = _cache_root() / "iree" / f"{model_hash}-{target}"
+        try:
+            compiler_version = importlib.metadata.version("iree-base-compiler")
+        except importlib.metadata.PackageNotFoundError:
+            compiler_version = "unknown"
+        cache = _cache_root() / "iree" / (
+            f"{model_hash}-{target}-iree{compiler_version}"
+        )
         cache.mkdir(parents=True, exist_ok=True)
         mlir_path = cache / "model.mlir"
         vmfb_path = cache / "model.vmfb"
@@ -165,7 +191,26 @@ class IREEChatEngine:
             "-o",
             str(mlir_path),
         ]
-        subprocess.run(import_command, check=True, timeout=1200)
+        try:
+            subprocess.run(
+                import_command,
+                check=True,
+                timeout=1200,
+                capture_output=True,
+                text=True,
+            )
+        except subprocess.TimeoutExpired as error:
+            mlir_path.unlink(missing_ok=True)
+            raise RuntimeError(
+                f"IREE ONNX import timed out after 1200 seconds: {self.onnx_path}"
+            ) from error
+        except subprocess.CalledProcessError as error:
+            mlir_path.unlink(missing_ok=True)
+            details = (error.stderr or error.stdout or "").strip()
+            suffix = f"\n{details[-4000:]}" if details else ""
+            raise RuntimeError(
+                f"IREE ONNX import failed for {self.onnx_path}.{suffix}"
+            ) from error
 
         compile_command = [
             compiler,
@@ -193,7 +238,26 @@ class IREEChatEngine:
                 "-o",
                 str(vmfb_path),
             ]
-        subprocess.run(compile_command, check=True, timeout=1200)
+        try:
+            subprocess.run(
+                compile_command,
+                check=True,
+                timeout=1200,
+                capture_output=True,
+                text=True,
+            )
+        except subprocess.TimeoutExpired as error:
+            vmfb_path.unlink(missing_ok=True)
+            raise RuntimeError(
+                f"IREE Vulkan compile timed out after 1200 seconds: {target}"
+            ) from error
+        except subprocess.CalledProcessError as error:
+            vmfb_path.unlink(missing_ok=True)
+            details = (error.stderr or error.stdout or "").strip()
+            suffix = f"\n{details[-4000:]}" if details else ""
+            raise RuntimeError(
+                f"IREE Vulkan compile failed for target '{target}'.{suffix}"
+            ) from error
         return mlir_path, vmfb_path
 
     def format_messages(self, messages: list[dict[str, str]]) -> str:
@@ -325,8 +389,8 @@ class IREEChatEngine:
                     dtype=np.int64,
                 )
                 position_ids = np.arange(
-                    past_length,
-                    past_length + sequence_length,
+                    max(0, past_length - 1),
+                    max(0, past_length - 1) + sequence_length,
                     dtype=np.int64,
                 ).reshape(1, sequence_length)
                 arguments = [token_input]
@@ -335,7 +399,7 @@ class IREEChatEngine:
 
                 try:
                     result = self.function(*arguments)
-                except Exception as error:
+                except (OSError, RuntimeError, ValueError) as error:
                     raise RuntimeError(
                         f"IREE generation failed on {self.device}: {error}"
                     ) from error

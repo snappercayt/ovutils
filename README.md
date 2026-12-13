@@ -274,6 +274,12 @@ The proposed backend name is `iree`, not `ort-iree`. ONNX Runtime and IREE are
 separate runtimes: ONNX Runtime remains a possible future execution-provider
 integration, while IREE is the Vulkan compiler and runtime target used here.
 
+### Release status
+
+IREE support is available only through the optional extra and should be treated
+as experimental. OpenVINO remains the default and is recommended for production
+OpenVINO deployments.
+
 ## Model download cache
 
 Downloaded Hugging Face models use the standard Hugging Face cache:

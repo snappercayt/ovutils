@@ -317,3 +317,117 @@ def test_iree_engine_targets_rx7600() -> None:
 
     target.device = "Vulkan"
     assert target._target() == "rdna3"
+
+
+def test_iree_engine_missing_runtime_has_actionable_error(tmp_path, monkeypatch) -> None:
+    from ovutils import iree_engine
+
+    onnx_file = tmp_path / "model.onnx"
+    onnx_file.touch()
+
+    monkeypatch.setattr(
+        iree_engine.importlib,
+        "import_module",
+        lambda name: (_ for _ in ()).throw(ImportError(name)),
+    )
+
+    with pytest.raises(
+        RuntimeError,
+        match=r"IREE support is not installed",
+    ):
+        iree_engine.IREEChatEngine(onnx_file)
+
+
+def test_iree_engine_missing_compiler_tools(tmp_path, monkeypatch) -> None:
+    from ovutils import iree_engine
+
+    onnx_file = tmp_path / "model.onnx"
+    onnx_file.write_bytes(b"onnx")
+    engine_instance = iree_engine.IREEChatEngine.__new__(
+        iree_engine.IREEChatEngine
+    )
+    engine_instance.model_path = str(tmp_path)
+    engine_instance.onnx_path = onnx_file
+    engine_instance.device = "Vulkan"
+    monkeypatch.setenv("OVUTILS_CACHE_DIR", str(tmp_path / "cache"))
+    monkeypatch.setattr(iree_engine.shutil, "which", lambda name: None)
+
+    with pytest.raises(
+        RuntimeError,
+        match=r"IREE compiler tools are unavailable",
+    ):
+        engine_instance._prepare_model()
+
+
+def test_iree_engine_selects_single_onnx_model(tmp_path) -> None:
+    from ovutils.iree_engine import _onnx_file
+
+    onnx_dir = tmp_path / "onnx"
+    onnx_dir.mkdir()
+    model = onnx_dir / "model_fp16.onnx"
+    model.touch()
+
+    assert _onnx_file(tmp_path) == model.resolve()
+
+
+def test_iree_engine_rejects_ambiguous_onnx_directory(tmp_path) -> None:
+    from ovutils.iree_engine import _onnx_file
+
+    onnx_dir = tmp_path / "onnx"
+    onnx_dir.mkdir()
+    (onnx_dir / "decoder.onnx").touch()
+    (onnx_dir / "encoder.onnx").touch()
+
+    with pytest.raises(
+        RuntimeError,
+        match=r"could not select a unique ONNX graph",
+    ):
+        _onnx_file(tmp_path)
+
+
+def test_iree_engine_fake_one_token_generation() -> None:
+    import numpy as np
+
+    from ovutils.iree_engine import IREEChatEngine
+
+    engine_instance = IREEChatEngine.__new__(IREEChatEngine)
+    engine_instance.lock = threading.Lock()
+    engine_instance.device = "Vulkan"
+    engine_instance.n_head = 12
+    engine_instance.n_layer = 6
+    engine_instance.head_dim = 64
+    engine_instance.config = {"eos_token_id": 50256}
+    engine_instance.tokenizer = None
+
+    captured: list[tuple[object, ...]] = []
+
+    def fake_function(*arguments):
+        captured.append(arguments)
+        logits = np.full((1, 1, 50257), -10.0, dtype=np.float32)
+        logits[:, :, 123] = 10.0
+        present = [
+            np.zeros((1, 12, 2, 64), dtype=np.float32)
+            for _ in range(12)
+        ]
+        return (logits, *present)
+
+    engine_instance.function = fake_function
+    answer = engine_instance.generate(
+        [{"role": "user", "content": "Hi"}],
+        max_new_tokens=1,
+        temperature=0.0,
+        top_p=1.0,
+    )
+
+    assert answer
+    assert len(captured) == 1
+    arguments = captured[0]
+    assert isinstance(arguments[0], np.ndarray)
+    assert isinstance(arguments[1], np.ndarray)
+    assert isinstance(arguments[13], np.ndarray)
+    assert isinstance(arguments[14], np.ndarray)
+    assert arguments[0].shape[0] == 1
+    assert arguments[0].shape[1] >= 1
+    assert arguments[1].shape == (1, 12, 1, 64)
+    assert arguments[13].shape[0] == 1
+    assert arguments[14].shape[0] == 1
