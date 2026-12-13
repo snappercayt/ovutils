@@ -29,3 +29,21 @@ def test_engine_uses_shared_lock_and_gguf_reader(tmp_path, monkeypatch) -> None:
     assert isinstance(chat_engine.lock, type(threading.Lock()))
     assert os.environ["GGUF_READER"] == "FRONTEND"
     assert os.environ["CACHE_DIR"] == str(tmp_path / "cl_cache")
+
+
+def test_engine_uses_native_chat_template(tmp_path, monkeypatch) -> None:
+    class Tokenizer:
+        def apply_chat_template(self, messages, add_generation_prompt):
+            assert add_generation_prompt is True
+            return "|".join(
+                f"{message['role']}:{message['content']}" for message in messages
+            )
+
+    class TemplatePipeline(FakePipeline):
+        def get_tokenizer(self):
+            return Tokenizer()
+
+    monkeypatch.setattr(engine.ov_genai, "LLMPipeline", TemplatePipeline)
+    chat_engine = engine.ChatEngine(tmp_path / "model.xml", "CPU")
+    prompt = chat_engine.format_messages([{"role": "user", "content": "Hello"}])
+    assert prompt == "user:Hello"

@@ -5,6 +5,7 @@ import importlib
 import os
 import shutil
 import sys
+import threading
 from pathlib import Path
 
 import uvicorn
@@ -137,8 +138,18 @@ def load_engine(model: str, device: str) -> tuple[ChatEngine, str]:
     return engine, model_name
 
 
-def run_chat(model: str, device: str, max_tokens: int) -> None:
-    engine, model_name = load_engine(model, device)
+def run_chat(
+    model: str,
+    device: str,
+    max_tokens: int,
+    *,
+    engine: ChatEngine | None = None,
+    model_name: str | None = None,
+) -> None:
+    if engine is None:
+        engine, model_name = load_engine(model, device)
+    elif model_name is None:
+        model_name = resolve_model_name(model)
     console = terminal_console()
     console.print(f"[bold cyan]ovutils[/bold cyan] chat · {model_name}")
     console.print("[dim]Type /exit or /quit to leave.[/dim]")
@@ -184,6 +195,11 @@ def build_parser() -> argparse.ArgumentParser:
     serve.add_argument("--port", type=int, default=8000)
     serve.add_argument("--device", default="CPU")
     serve.add_argument("--max-tokens", type=int, default=512)
+    serve.add_argument(
+        "--chat",
+        action="store_true",
+        help="Also open interactive terminal chat using the same model",
+    )
 
     chat = sub.add_parser("chat", help="Alias for run")
     chat.add_argument("model")
@@ -227,7 +243,7 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("model_shorthand", nargs="?", help=argparse.SUPPRESS)
     parser.add_argument("--device", default="CPU")
     parser.add_argument("--max-tokens", type=int, default=512)
-    parser.add_argument("--version", action="version", version="%(prog)s 0.1.0")
+    parser.add_argument("--version", action="version", version="%(prog)s 0.2.0")
     return parser
 
 
@@ -242,12 +258,39 @@ def main(argv: list[str] | None = None) -> None:
         run_setup()
     elif args.command == "serve":
         engine, model_name = load_engine(args.model, args.device)
-        uvicorn.run(
-            create_app(engine, model_name),
-            host=args.host,
-            port=args.port,
-            log_level="info",
-        )
+        app = create_app(engine, model_name)
+        if args.chat:
+            server = uvicorn.Server(
+                uvicorn.Config(
+                    app,
+                    host=args.host,
+                    port=args.port,
+                    log_level="info",
+                )
+            )
+            server_thread = threading.Thread(
+                target=server.run,
+                name="ovutils-api",
+                daemon=True,
+            )
+            server_thread.start()
+            terminal_console().print(
+                f"[green]API[/green]: http://{args.host}:{args.port}/v1"
+            )
+            run_chat(
+                args.model,
+                args.device,
+                args.max_tokens,
+                engine=engine,
+                model_name=model_name,
+            )
+        else:
+            uvicorn.run(
+                app,
+                host=args.host,
+                port=args.port,
+                log_level="info",
+            )
     elif args.command == "export":
         run_export(args)
     elif args.model_shorthand:

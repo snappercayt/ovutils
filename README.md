@@ -10,6 +10,12 @@ Zero-config CLI chat and OpenAI-compatible server for OpenVINO GenAI.
 
 ## Install and run
 
+Run directly from GitHub before PyPI publication:
+
+```bash
+uvx --from git+https://github.com/snappercayt/ovutils ovutils lfm2.5
+```
+
 ```bash
 uvx ovutils lfm2.5
 ```
@@ -32,6 +38,16 @@ uvx ovutils run Qwen/Qwen2.5-1.5B-Instruct --device GPU
 ```bash
 uvx ovutils serve lfm2.5 --host 127.0.0.1 --port 8000
 ```
+
+To chat in the terminal and serve the same OpenAI-compatible API at the same
+time, use:
+
+```bash
+uvx ovutils serve lfm2.5 --host 127.0.0.1 --port 8000 --chat
+```
+
+Both interfaces share the same loaded `LLMPipeline` instance. Requests are
+serialized with a thread lock so the model weights are not loaded twice.
 
 Endpoints:
 
@@ -78,13 +94,20 @@ uvx ovutils run ./model.gguf --device GPU
 
 Passing `.gguf` sets `GGUF_READER=FRONTEND` automatically for OpenVINO 2026.5+.
 
+## Native chat templates
+
+`ChatEngine` uses `pipe.get_tokenizer().apply_chat_template(...)` when the
+selected model provides it. This applies the model-specific architecture
+template automatically; a simple role/content fallback is used if the tokenizer
+does not expose a chat template.
+
 ## Releases
 
 Create and push a version tag to publish an `ovutils` release:
 
 ```bash
-git tag v0.1.0
-git push origin v0.1.0
+git tag v0.2.0
+git push origin v0.2.0
 ```
 
 The GitHub Actions release workflow validates, builds wheel and source
