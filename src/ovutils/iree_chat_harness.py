@@ -138,12 +138,13 @@ def run_harness(
 
     if warmup:
         started = time.perf_counter()
-        engine.generate(
+        for _ in engine.stream(
             [{"role": "user", "content": "Reply with ready."}],
             max_new_tokens=4,
             temperature=temperature,
             top_p=top_p,
-        )
+        ):
+            pass
         print(f"WARMUP  ready={time.perf_counter() - started:.2f}s")
 
     results = []
@@ -153,12 +154,24 @@ def run_harness(
         error = None
         status = "FAILED"
         try:
-            answer = engine.generate(
+            pieces = []
+            last_heartbeat = started
+            for piece in engine.stream(
                 [{"role": "user", "content": prompt}],
                 max_new_tokens=max_tokens,
                 temperature=temperature,
                 top_p=top_p,
-            )
+            ):
+                pieces.append(piece)
+                now = time.perf_counter()
+                if now - last_heartbeat >= 10:
+                    print(
+                        f"[RUNNING] prompt-{index}: "
+                        f"{now - started:.2f}s "
+                        f"{len(pieces)} chunks"
+                    )
+                    last_heartbeat = now
+            answer = "".join(pieces)
             valid, error = validate_answer(answer)
             status = "WORKED" if valid else "FAILED"
         except (OSError, RuntimeError, TypeError, ValueError) as caught:
