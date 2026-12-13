@@ -44,6 +44,10 @@ def test_bare_model_defaults_to_huggingface() -> None:
     assert source.value == "OpenVINO/Qwen2.5-Coder-0.5B-Instruct-int4-ov"
 
 
+def test_distilgpt2_alias() -> None:
+    assert resolve_model_name("distilgpt2") == "Xenova/distilgpt2"
+
+
 def test_onnx_model_file_is_detected(tmp_path: Path) -> None:
     onnx_file = tmp_path / "model.onnx"
     onnx_file.touch()

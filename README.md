@@ -244,10 +244,10 @@ OpenVINO 2026.5 and newer.
 `ovutils` is preparing a separate IREE backend for AMD GPUs on Linux.
 The backend will use Vulkan SPIR-V compilation without ROCm or HIP.
 
-The proposed CLI shape is:
+For a tested DistilGPT-2 ONNX repository:
 
 ```bash
-uvx ovutils run onnx-community/distilgpt2 --backend iree --device Vulkan
+uvx "ovutils[iree]" run distilgpt2 --backend iree --device Vulkan
 ```
 
 An ONNX model must expose a compatible decoder graph. OpenVINO IR, GGUF, and

@@ -297,6 +297,20 @@ def test_create_engine_rejects_unknown_backend(tmp_path) -> None:
         engine.create_engine(tmp_path / "model.onnx", "Vulkan", backend="mlc")
 
 
+def test_validate_backend_dependencies_reports_missing_iree(monkeypatch) -> None:
+    monkeypatch.setattr(
+        engine.importlib,
+        "import_module",
+        lambda name: (_ for _ in ()).throw(ImportError(name)),
+    )
+
+    with pytest.raises(
+        RuntimeError,
+        match=r'IREE support is not installed',
+    ):
+        engine.validate_backend_dependencies("iree")
+
+
 def test_run_command_accepts_backend(monkeypatch) -> None:
     from ovutils.cli import build_parser
 

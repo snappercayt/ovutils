@@ -13,7 +13,12 @@ import uvicorn
 
 from . import __version__
 from .config import load_config, save_config
-from .engine import ChatEngineProtocol, create_engine, discover_devices
+from .engine import (
+    ChatEngineProtocol,
+    create_engine,
+    discover_devices,
+    validate_backend_dependencies,
+)
 from .model import (
     download_model,
     download_onnx_model,
@@ -147,6 +152,7 @@ def load_engine(
     revision: str | None = None,
     token: str | None = None,
 ) -> tuple[ChatEngineProtocol, str]:
+    validate_backend_dependencies(backend)
     model_name = resolve_model_name(model)
     console = terminal_console()
     console.print(

@@ -234,6 +234,23 @@ def create_engine(
     )
 
 
+def validate_backend_dependencies(backend: str) -> None:
+    normalized = backend.strip().lower()
+    if normalized != "iree":
+        return
+    missing = []
+    for module_name in ("iree.runtime", "iree.compiler", "tokenizers"):
+        try:
+            importlib.import_module(module_name)
+        except ImportError:
+            missing.append(module_name)
+    if missing:
+        raise RuntimeError(
+            'IREE support is not installed. Re-run with: '
+            'uvx "ovutils[iree]"'
+        )
+
+
 class ChatEngineProtocol(Protocol):
     def generate(
         self,

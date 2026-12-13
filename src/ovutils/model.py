@@ -19,6 +19,7 @@ ALIASES = {
     "phi4-mini": "microsoft/Phi-4-mini-instruct",
     "qwen2.5": "Qwen/Qwen2.5-1.5B-Instruct",
     "qwen-coder": "OpenVINO/Qwen2.5-Coder-0.5B-Instruct-int4-ov",
+    "distilgpt2": "Xenova/distilgpt2",
 }
 
 
@@ -143,9 +144,10 @@ def download_onnx_model(
                 token=hf_token,
             )
         )
-    except Exception as error:
+    except (HfHubHTTPError, OSError, RuntimeError, ValueError) as error:
         raise RuntimeError(
-            f"Could not download ONNX model: {model}"
+            f"Could not download ONNX model '{model}'. "
+            "Verify that the Hugging Face repository and revision exist."
         ) from error
     if not is_onnx_model(downloaded):
         raise RuntimeError(
