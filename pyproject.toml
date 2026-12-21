@@ -38,9 +38,11 @@ export = [
   "torchvision",
 ]
 iree = [
+  "onnx>=1.16",
   "iree-base-compiler[onnx]>=3.14",
   "iree-base-runtime>=3.14",
   "tokenizers>=0.21",
+  "jinja2>=3.1",
 ]
 vision = [
   "pillow>=10.0.0",
@@ -61,6 +63,7 @@ ovutils = "ovutils.cli:main"
 
 [dependency-groups]
 dev = [
+  "datasets>=3.0",
   "ruff>=0.8.0",
   "ty>=0.0.1a1",
   "pytest>=8.3.0",

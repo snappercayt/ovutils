@@ -1,6 +1,7 @@
 from pathlib import Path
 
 from ovutils.model import (
+    download_onnx_model,
     is_onnx_model,
     is_openvino_model,
     parse_model_source,
@@ -44,6 +45,10 @@ def test_bare_model_defaults_to_huggingface() -> None:
     assert source.value == "OpenVINO/Qwen2.5-Coder-0.5B-Instruct-int4-ov"
 
 
+def test_distilgpt2_alias() -> None:
+    assert resolve_model_name("distilgpt2") == "Xenova/distilgpt2"
+
+
 def test_onnx_model_file_is_detected(tmp_path: Path) -> None:
     onnx_file = tmp_path / "model.onnx"
     onnx_file.touch()
@@ -55,3 +60,30 @@ def test_onnx_model_directory_is_detected(tmp_path: Path) -> None:
     onnx_dir.mkdir()
     (onnx_dir / "model_fp16.onnx").touch()
     assert is_onnx_model(tmp_path)
+
+
+def test_onnx_downloader_includes_quantized_patterns(
+    tmp_path: Path,
+    monkeypatch,
+) -> None:
+    captured: dict[str, object] = {}
+
+    def fake_snapshot_download(**kwargs):
+        captured.update(kwargs)
+        return str(tmp_path)
+
+    monkeypatch.setattr(
+        "ovutils.model.snapshot_download",
+        fake_snapshot_download,
+    )
+    monkeypatch.setattr(
+        "ovutils.model.is_onnx_model",
+        lambda path: True,
+    )
+
+    download_onnx_model("test/model")
+
+    allow_patterns = captured["allow_patterns"]
+    assert isinstance(allow_patterns, list)
+    assert "onnx/model_int8.onnx" in allow_patterns
+    assert "onnx/model_quantized.onnx" in allow_patterns

@@ -297,6 +297,34 @@ def test_create_engine_rejects_unknown_backend(tmp_path) -> None:
         engine.create_engine(tmp_path / "model.onnx", "Vulkan", backend="mlc")
 
 
+def test_validate_backend_dependencies_reports_missing_iree(monkeypatch) -> None:
+    monkeypatch.setattr(
+        engine.importlib,
+        "import_module",
+        lambda name: (_ for _ in ()).throw(ImportError(name)),
+    )
+
+    with pytest.raises(
+        RuntimeError,
+        match=r'IREE support is not installed',
+    ):
+        engine.validate_backend_dependencies("iree")
+
+
+def test_validate_backend_dependencies_rejects_free_threaded_python(monkeypatch) -> None:
+    monkeypatch.setattr(
+        engine.sysconfig,
+        "get_config_var",
+        lambda name: 1,
+    )
+
+    with pytest.raises(
+        RuntimeError,
+        match=r"does not support the free-threaded Python 3.14 runtime",
+    ):
+        engine.validate_backend_dependencies("iree")
+
+
 def test_run_command_accepts_backend(monkeypatch) -> None:
     from ovutils.cli import build_parser
 
@@ -359,6 +387,55 @@ def test_iree_engine_missing_compiler_tools(tmp_path, monkeypatch) -> None:
         engine_instance._prepare_model()
 
 
+def test_iree_engine_uses_chat_template(tmp_path) -> None:
+    from ovutils.iree_engine import IREEChatEngine
+
+    engine_instance = IREEChatEngine.__new__(IREEChatEngine)
+    engine_instance.tokenizer_config = {
+        "chat_template": (
+            "{% for message in messages %}"
+            "{{ message['role'] }}:{{ message['content'] }}\n"
+            "{% endfor %}"
+            "{% if add_generation_prompt %}assistant:{% endif %}"
+        ),
+        "bos_token": None,
+        "eos_token": "<|im_end|>",
+    }
+
+    prompt = engine_instance.format_messages(
+        [{"role": "user", "content": "Hello"}]
+    )
+
+    assert prompt == "user:Hello\nassistant:"
+
+
+def test_iree_engine_uses_model_eos_tokens(tmp_path) -> None:
+    from ovutils.iree_engine import IREEChatEngine
+
+    engine_instance = IREEChatEngine.__new__(IREEChatEngine)
+    engine_instance.config = {"eos_token_id": [151643, 151645]}
+    engine_instance.tokenizer_config = {}
+    engine_instance.tokenizer = None
+
+    assert engine_instance._eos_ids() == {50256, 151643, 151645}
+
+
+def test_iree_engine_reads_grouped_query_attention_config(tmp_path) -> None:
+    from ovutils.iree_engine import IREEChatEngine
+
+    (tmp_path / "config.json").write_text(
+        '{"hidden_size": 896, "num_attention_heads": 14, '
+        '"num_key_value_heads": 2, "num_hidden_layers": 24}',
+        encoding="utf-8",
+    )
+    engine_instance = IREEChatEngine.__new__(IREEChatEngine)
+    engine_instance.model_path = str(tmp_path)
+
+    config = engine_instance._load_config()
+
+    assert config["num_key_value_heads"] == 2
+
+
 def test_iree_engine_selects_single_onnx_model(tmp_path) -> None:
     from ovutils.iree_engine import _onnx_file
 
@@ -368,6 +445,19 @@ def test_iree_engine_selects_single_onnx_model(tmp_path) -> None:
     model.touch()
 
     assert _onnx_file(tmp_path) == model.resolve()
+
+
+def test_iree_engine_prefers_int8_model_on_cpu(tmp_path) -> None:
+    from ovutils.iree_engine import _onnx_file
+
+    onnx_dir = tmp_path / "onnx"
+    onnx_dir.mkdir()
+    fp16 = onnx_dir / "model_fp16.onnx"
+    int8 = onnx_dir / "model_int8.onnx"
+    fp16.touch()
+    int8.touch()
+
+    assert _onnx_file(tmp_path, prefer_quantized=True) == int8.resolve()
 
 
 def test_iree_engine_rejects_ambiguous_onnx_directory(tmp_path) -> None:
@@ -393,11 +483,23 @@ def test_iree_engine_fake_one_token_generation() -> None:
     engine_instance = IREEChatEngine.__new__(IREEChatEngine)
     engine_instance.lock = threading.Lock()
     engine_instance.device = "Vulkan"
-    engine_instance.n_head = 12
+    engine_instance.n_head = 14
+    engine_instance.n_kv_head = 2
     engine_instance.n_layer = 6
     engine_instance.head_dim = 64
     engine_instance.config = {"eos_token_id": 50256}
+    engine_instance.tokenizer_config = {}
     engine_instance.tokenizer = None
+    engine_instance.onnx_inputs = [
+        ("input_ids", 7),
+        ("attention_mask", 7),
+        ("position_ids", 7),
+        *[
+            (f"past_key_values.{index}.{kind}", 1)
+            for index in range(6)
+            for kind in ("key", "value")
+        ],
+    ]
 
     captured: list[tuple[object, ...]] = []
 
@@ -406,7 +508,7 @@ def test_iree_engine_fake_one_token_generation() -> None:
         logits = np.full((1, 1, 50257), -10.0, dtype=np.float32)
         logits[:, :, 123] = 10.0
         present = [
-            np.zeros((1, 12, 2, 64), dtype=np.float32)
+            np.zeros((1, 2, 2, 64), dtype=np.float32)
             for _ in range(12)
         ]
         return (logits, *present)
@@ -424,10 +526,18 @@ def test_iree_engine_fake_one_token_generation() -> None:
     arguments = captured[0]
     assert isinstance(arguments[0], np.ndarray)
     assert isinstance(arguments[1], np.ndarray)
-    assert isinstance(arguments[13], np.ndarray)
+    assert isinstance(arguments[2], np.ndarray)
+    assert isinstance(arguments[3], np.ndarray)
     assert isinstance(arguments[14], np.ndarray)
+    assert arguments[0].dtype == np.int64
+    assert arguments[1].dtype == np.int64
+    assert arguments[2].dtype == np.int64
     assert arguments[0].shape[0] == 1
     assert arguments[0].shape[1] >= 1
-    assert arguments[1].shape == (1, 12, 1, 64)
-    assert arguments[13].shape[0] == 1
-    assert arguments[14].shape[0] == 1
+    assert arguments[1].shape == (
+        1,
+        arguments[0].shape[1] + 1,
+    )
+    assert arguments[2].shape == arguments[0].shape
+    assert arguments[3].shape == (1, 2, 1, 64)
+    assert arguments[14].shape == (1, 2, 1, 64)

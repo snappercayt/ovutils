@@ -7,6 +7,7 @@ import os
 import shutil
 import subprocess
 import threading
+import uuid
 from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
@@ -22,20 +23,25 @@ def _cache_root() -> Path:
     return path
 
 
-def _onnx_file(model_path: str | Path) -> Path:
+def _onnx_file(model_path: str | Path, prefer_quantized: bool = False) -> Path:
     path = Path(model_path)
     if path.is_file():
         if path.suffix.lower() != ".onnx":
             raise RuntimeError(f"IREE requires an ONNX model, got: {path}")
         return path.resolve()
 
-    preferred = [
+    quantized = [
+        "onnx/model_int8.onnx",
+        "onnx/model_quantized.onnx",
+        "onnx/model_uint8.onnx",
+        "onnx/model_q4.onnx",
+        "onnx/model_q4f16.onnx",
+    ]
+    standard = [
         "onnx/model_fp16.onnx",
         "onnx/model.onnx",
-        "onnx/model_q4f16.onnx",
-        "onnx/model_q4.onnx",
-        "onnx/model_quantized.onnx",
     ]
+    preferred = quantized + standard if prefer_quantized else standard + quantized
     for relative in preferred:
         candidate = path / relative
         if candidate.is_file():
@@ -49,6 +55,18 @@ def _onnx_file(model_path: str | Path) -> Path:
     )
 
 
+def _onnx_numpy_dtype(elem_type: int) -> Any:
+    import numpy as np
+
+    return {
+        1: np.float32,
+        10: np.float16,
+        7: np.int64,
+        6: np.int32,
+        9: np.bool_,
+    }.get(elem_type, np.float32)
+
+
 class IREEChatEngine:
     def __init__(self, model_path: str | Path, device: str = "Vulkan"):
         self.model_path = str(model_path)
@@ -60,11 +78,13 @@ class IREEChatEngine:
         except ImportError as error:
             raise RuntimeError(
                 'IREE support is not installed. Re-run with: '
-                'uvx "ovutils[iree]"'
+                'uvx --python 3.13 --from "ovutils[iree]" ovutils'
             ) from error
 
         self.iree_runtime = iree_runtime
-        self.onnx_path = _onnx_file(model_path)
+        cpu_like = self.device.lower() in {"cpu", "local-task", "llvm"}
+        self.onnx_path = _onnx_file(model_path, prefer_quantized=cpu_like)
+        self.onnx_inputs = self._onnx_inputs()
         self.mlir_path, self.vmfb_path = self._prepare_model()
         driver = "vulkan" if self.device.lower() in {"vulkan", "gpu", "auto"} else "local-task"
 
@@ -91,6 +111,7 @@ class IREEChatEngine:
 
         self.tokenizer = self._load_tokenizer()
         self.config = self._load_config()
+        self.tokenizer_config = self._load_tokenizer_config()
         hidden_size = int(
             self.config.get(
                 "hidden_size",
@@ -109,12 +130,30 @@ class IREEChatEngine:
                 self.config.get("num_attention_heads", 12),
             )
         )
+        self.n_kv_head = int(
+            self.config.get(
+                "n_kv_head",
+                self.config.get(
+                    "num_key_value_heads",
+                    self.n_head,
+                ),
+            )
+        )
         self.head_dim = int(
             self.config.get(
                 "head_dim",
                 self.config.get("head_size", hidden_size // max(self.n_head, 1)),
             )
         )
+
+    def _onnx_inputs(self) -> list[tuple[str, int]]:
+        import onnx
+
+        model = onnx.load(str(self.onnx_path), load_external_data=False)
+        return [
+            (value.name, value.type.tensor_type.elem_type)
+            for value in model.graph.input
+        ]
 
     def _load_config(self) -> dict[str, Any]:
         import json
@@ -123,6 +162,20 @@ class IREEChatEngine:
         if root.is_file():
             root = root.parent
         config_path = root / "config.json"
+        if not config_path.is_file():
+            return {}
+        try:
+            return json.loads(config_path.read_text(encoding="utf-8"))
+        except (json.JSONDecodeError, OSError):
+            return {}
+
+    def _load_tokenizer_config(self) -> dict[str, Any]:
+        import json
+
+        root = Path(self.model_path)
+        if root.is_file():
+            root = root.parent
+        config_path = root / "tokenizer_config.json"
         if not config_path.is_file():
             return {}
         try:
@@ -160,6 +213,20 @@ class IREEChatEngine:
         with self.onnx_path.open("rb") as model_file:
             for chunk in iter(lambda: model_file.read(1024 * 1024), b""):
                 digest.update(chunk)
+        external_data = sorted(
+            path
+            for path in self.onnx_path.parent.rglob("*")
+            if path.is_file()
+            and (
+                "onnx_data" in path.name
+                or path.name.startswith(f"{self.onnx_path.name}_data")
+            )
+        )
+        for external_path in external_data:
+            digest.update(external_path.name.encode("utf-8"))
+            with external_path.open("rb") as external_file:
+                for chunk in iter(lambda: external_file.read(1024 * 1024), b""):
+                    digest.update(chunk)
         model_hash = digest.hexdigest()[:16]
         target = self._target()
         try:
@@ -167,7 +234,7 @@ class IREEChatEngine:
         except importlib.metadata.PackageNotFoundError:
             compiler_version = "unknown"
         cache = _cache_root() / "iree" / (
-            f"{model_hash}-{target}-iree{compiler_version}"
+            f"{model_hash}-{target}-iree{compiler_version}-kv-v5"
         )
         cache.mkdir(parents=True, exist_ok=True)
         mlir_path = cache / "model.mlir"
@@ -180,16 +247,19 @@ class IREEChatEngine:
         if importer is None or compiler is None:
             raise RuntimeError(
                 'IREE compiler tools are unavailable. Re-run with: '
-                'uvx "ovutils[iree]"'
+                'uvx --python 3.13 --from "ovutils[iree]" ovutils'
             )
 
+        temp_suffix = uuid.uuid4().hex
+        temp_mlir_path = cache / f".model-{temp_suffix}.mlir"
+        temp_vmfb_path = cache / f".model-{temp_suffix}.vmfb"
         import_command = [
             importer,
             str(self.onnx_path),
             "--opset-version",
             "14",
             "-o",
-            str(mlir_path),
+            str(temp_mlir_path),
         ]
         try:
             subprocess.run(
@@ -199,13 +269,14 @@ class IREEChatEngine:
                 capture_output=True,
                 text=True,
             )
+            temp_mlir_path.replace(mlir_path)
         except subprocess.TimeoutExpired as error:
-            mlir_path.unlink(missing_ok=True)
+            temp_mlir_path.unlink(missing_ok=True)
             raise RuntimeError(
                 f"IREE ONNX import timed out after 1200 seconds: {self.onnx_path}"
             ) from error
         except subprocess.CalledProcessError as error:
-            mlir_path.unlink(missing_ok=True)
+            temp_mlir_path.unlink(missing_ok=True)
             details = (error.stderr or error.stdout or "").strip()
             suffix = f"\n{details[-4000:]}" if details else ""
             raise RuntimeError(
@@ -217,7 +288,7 @@ class IREEChatEngine:
             str(mlir_path),
             "--iree-hal-target-device=vulkan",
             "-o",
-            str(vmfb_path),
+            str(temp_vmfb_path),
         ]
         if target == "gfx1102":
             compile_command.insert(
@@ -236,7 +307,7 @@ class IREEChatEngine:
                 "--iree-hal-target-device=local",
                 "--iree-hal-local-target-device-backends=llvm-cpu",
                 "-o",
-                str(vmfb_path),
+                str(temp_vmfb_path),
             ]
         try:
             subprocess.run(
@@ -246,13 +317,14 @@ class IREEChatEngine:
                 capture_output=True,
                 text=True,
             )
+            temp_vmfb_path.replace(vmfb_path)
         except subprocess.TimeoutExpired as error:
-            vmfb_path.unlink(missing_ok=True)
+            temp_vmfb_path.unlink(missing_ok=True)
             raise RuntimeError(
                 f"IREE Vulkan compile timed out after 1200 seconds: {target}"
             ) from error
         except subprocess.CalledProcessError as error:
-            vmfb_path.unlink(missing_ok=True)
+            temp_vmfb_path.unlink(missing_ok=True)
             details = (error.stderr or error.stdout or "").strip()
             suffix = f"\n{details[-4000:]}" if details else ""
             raise RuntimeError(
@@ -261,12 +333,33 @@ class IREEChatEngine:
         return mlir_path, vmfb_path
 
     def format_messages(self, messages: list[dict[str, str]]) -> str:
+        chat_template = self.tokenizer_config.get("chat_template")
+        if not isinstance(chat_template, str):
+            chat_template = None
+        if chat_template:
+            try:
+                from jinja2 import Environment
+                from jinja2.exceptions import TemplateError
+            except ImportError:
+                chat_template = None
+            else:
+                environment = Environment(trim_blocks=True, lstrip_blocks=True)
+                template = environment.from_string(chat_template)
+                try:
+                    return template.render(
+                        messages=messages,
+                        add_generation_prompt=True,
+                        bos_token=self.tokenizer_config.get("bos_token"),
+                        eos_token=self.tokenizer_config.get("eos_token"),
+                    )
+                except (TemplateError, TypeError, ValueError):
+                    chat_template = None
         parts = []
         for message in messages:
             role = message.get("role", "user")
             content = message.get("content", "")
-            parts.append(f"{role}: {content}")
-        parts.append("assistant:")
+            parts.append(f"{role.capitalize()}: {content}")
+        parts.append("Assistant:")
         return "\n".join(parts)
 
     def _encode(self, text: str) -> list[int]:
@@ -278,7 +371,10 @@ class IREEChatEngine:
 
     def _decode(self, token_ids: list[int]) -> str:
         if self.tokenizer is not None:
-            return self.tokenizer.decode(token_ids)
+            return self.tokenizer.decode(
+                token_ids,
+                skip_special_tokens=True,
+            )
         return "".join(chr(token_id) for token_id in token_ids if token_id < 256)
 
     def _sample(self, logits: Any, temperature: float, top_p: float) -> int:
@@ -327,6 +423,28 @@ class IREEChatEngine:
             "top_p": top_p,
         }
 
+    def _eos_ids(self) -> set[int]:
+        eos_ids: set[int] = set()
+        eos_value = self.config.get(
+            "eos_token_id",
+            self.tokenizer_config.get("eos_token_id"),
+        )
+        if isinstance(eos_value, int):
+            eos_ids.add(eos_value)
+        elif isinstance(eos_value, list):
+            eos_ids.update(int(value) for value in eos_value)
+        elif isinstance(eos_value, str) and self.tokenizer is not None:
+            eos_ids.update(
+                int(token_id)
+                for token_id in self.tokenizer.encode(
+                    eos_value,
+                    add_special_tokens=False,
+                ).ids
+            )
+        eos_ids.add(50256)
+        eos_ids.discard(0)
+        return eos_ids
+
     def generate(
         self,
         messages: list[dict[str, str]],
@@ -357,29 +475,30 @@ class IREEChatEngine:
         if not input_ids:
             input_ids = [50256]
 
+        # Allocate a single dummy cache position so Vulkan never receives an
+        # empty buffer on the first decoding step.
         past_length = 1
         sequence_length = len(input_ids)
-        key_values = [
-            np.zeros(
-                (1, self.n_head, past_length, self.head_dim),
-                dtype=np.float32,
-            )
-            for _ in range(self.n_layer * 2)
+        cache_names = [
+            name
+            for name, _ in self.onnx_inputs
+            if "past_key_values" in name
         ]
+        cache_types = {
+            name: elem_type
+            for name, elem_type in self.onnx_inputs
+            if name in cache_names
+        }
+        cache_values = {
+            name: np.zeros(
+                (1, self.n_kv_head, past_length, self.head_dim),
+                dtype=_onnx_numpy_dtype(cache_types[name]),
+            )
+            for name in cache_names
+        }
 
         generated: list[int] = []
-        eos_value = self.config.get("eos_token_id")
-        eos_ids: set[int] = set()
-        if isinstance(eos_value, int):
-            eos_ids.add(eos_value)
-        elif isinstance(eos_value, list):
-            eos_ids.update(
-                int(value)
-                for value in eos_value
-                if isinstance(value, int)
-            )
-        eos_ids.add(50256)
-        eos_ids.discard(0)
+        eos_ids = self._eos_ids()
 
         with self.lock:
             for step in range(max_new_tokens):
@@ -389,13 +508,25 @@ class IREEChatEngine:
                     dtype=np.int64,
                 )
                 position_ids = np.arange(
-                    max(0, past_length - 1),
-                    max(0, past_length - 1) + sequence_length,
+                    past_length - 1,
+                    past_length - 1 + sequence_length,
                     dtype=np.int64,
                 ).reshape(1, sequence_length)
-                arguments = [token_input]
-                arguments.extend(key_values)
-                arguments.extend([attention_mask, position_ids])
+                arguments = []
+                for name, elem_type in self.onnx_inputs:
+                    dtype = _onnx_numpy_dtype(elem_type)
+                    if name == "input_ids":
+                        arguments.append(token_input.astype(dtype, copy=False))
+                    elif name == "attention_mask":
+                        arguments.append(attention_mask.astype(dtype, copy=False))
+                    elif name == "position_ids":
+                        arguments.append(position_ids.astype(dtype, copy=False))
+                    elif name in cache_values:
+                        arguments.append(cache_values[name])
+                    else:
+                        raise RuntimeError(
+                            f"IREE ONNX model has unsupported input '{name}'"
+                        )
 
                 try:
                     result = self.function(*arguments)
@@ -422,14 +553,14 @@ class IREEChatEngine:
                 yield self._decode([next_token])
 
                 present_values = values[1:]
-                if len(present_values) != self.n_layer * 2:
+                if len(present_values) != len(cache_names):
                     raise RuntimeError(
                         "IREE model returned unexpected KV-cache outputs"
                     )
-                key_values = [
-                    self._host_value(value)
-                    for value in present_values
-                ]
+                cache_values = {
+                    name: value
+                    for name, value in zip(cache_names, present_values)
+                }
                 past_length = past_length + sequence_length
                 sequence_length = 1
                 input_ids = [next_token]

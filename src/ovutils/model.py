@@ -19,6 +19,7 @@ ALIASES = {
     "phi4-mini": "microsoft/Phi-4-mini-instruct",
     "qwen2.5": "Qwen/Qwen2.5-1.5B-Instruct",
     "qwen-coder": "OpenVINO/Qwen2.5-Coder-0.5B-Instruct-int4-ov",
+    "distilgpt2": "Xenova/distilgpt2",
 }
 
 
@@ -122,9 +123,27 @@ def download_onnx_model(
 
     hf_token = get_hf_token(token)
     allow = [
-        "onnx/*.onnx",
-        "onnx/*.onnx_data",
-        "onnx/*.onnx_data_*",
+        "onnx/model_fp16.onnx",
+        "onnx/model_fp16.onnx_data",
+        "onnx/model_fp16.onnx_data_*",
+        "onnx/model.onnx",
+        "onnx/model.onnx_data",
+        "onnx/model.onnx_data_*",
+        "onnx/model_int8.onnx",
+        "onnx/model_int8.onnx_data",
+        "onnx/model_int8.onnx_data_*",
+        "onnx/model_quantized.onnx",
+        "onnx/model_quantized.onnx_data",
+        "onnx/model_quantized.onnx_data_*",
+        "onnx/model_uint8.onnx",
+        "onnx/model_uint8.onnx_data",
+        "onnx/model_uint8.onnx_data_*",
+        "onnx/model_q4.onnx",
+        "onnx/model_q4.onnx_data",
+        "onnx/model_q4.onnx_data_*",
+        "onnx/model_q4f16.onnx",
+        "onnx/model_q4f16.onnx_data",
+        "onnx/model_q4f16.onnx_data_*",
         "config.json",
         "generation_config.json",
         "tokenizer.json",
@@ -143,9 +162,10 @@ def download_onnx_model(
                 token=hf_token,
             )
         )
-    except Exception as error:
+    except (HfHubHTTPError, OSError, RuntimeError, ValueError) as error:
         raise RuntimeError(
-            f"Could not download ONNX model: {model}"
+            f"Could not download ONNX model '{model}'. "
+            "Verify that the Hugging Face repository and revision exist."
         ) from error
     if not is_onnx_model(downloaded):
         raise RuntimeError(
