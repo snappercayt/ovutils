@@ -1565,6 +1565,7 @@ all = [
     { name = "librosa", version = "1.0.1", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.12'" },
     { name = "numpy", version = "2.4.6", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.12'" },
     { name = "numpy", version = "2.5.5", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.12'" },
+    { name = "onnx" },
     { name = "openvino-genai", extra = ["export"] },
     { name = "optimum-intel" },
     { name = "pillow" },
@@ -1594,6 +1595,7 @@ iree = [
     { name = "iree-base-compiler", extra = ["onnx"] },
     { name = "iree-base-runtime" },
     { name = "jinja2" },
+    { name = "onnx" },
     { name = "tokenizers" },
 ]
 tui = [
@@ -1624,6 +1626,7 @@ requires-dist = [
     { name = "jinja2", marker = "extra == 'iree'", specifier = ">=3.1" },
     { name = "librosa", marker = "extra == 'audio'", specifier = ">=0.10.0" },
     { name = "numpy", marker = "extra == 'vision'", specifier = ">=1.26.0" },
+    { name = "onnx", marker = "extra == 'iree'", specifier = ">=1.16" },
     { name = "openvino-genai", specifier = ">=2026.5.0" },
     { name = "openvino-genai", extras = ["export"], marker = "extra == 'export'", specifier = ">=2026.5.0" },
     { name = "optimum-intel", marker = "extra == 'export'", specifier = ">=2.3.0" },

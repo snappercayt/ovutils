@@ -38,6 +38,7 @@ export = [
   "torchvision",
 ]
 iree = [
+  "onnx>=1.16",
   "iree-base-compiler[onnx]>=3.14",
   "iree-base-runtime>=3.14",
   "tokenizers>=0.21",

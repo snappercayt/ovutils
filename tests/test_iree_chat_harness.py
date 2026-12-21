@@ -1,4 +1,11 @@
-from ovutils.iree_chat_harness import extract_prompt, validate_answer
+import pytest
+
+from ovutils.iree_chat_harness import (
+    extract_prompt,
+    load_prompts,
+    run_harness,
+    validate_answer,
+)
 
 
 def test_extract_prompt_prefers_named_prompt_field() -> None:
@@ -28,3 +35,27 @@ def test_validate_answer_rejects_empty_and_control_answers() -> None:
         "only a control marker was generated",
     )
     assert validate_answer("The capital of France is Paris.") == (True, None)
+
+
+@pytest.mark.parametrize("limit", [0, -1])
+def test_load_prompts_rejects_non_positive_limit(limit: int) -> None:
+    with pytest.raises(RuntimeError, match="--limit must be at least 1"):
+        load_prompts(None, limit, "train", None)
+
+
+@pytest.mark.parametrize(
+    ("kwargs", "message"),
+    [
+        ({"max_tokens": 0}, "--max-tokens must be at least 1"),
+        ({"temperature": -0.1}, "temperature must be between 0 and 2"),
+        ({"temperature": 2.1}, "temperature must be between 0 and 2"),
+        ({"top_p": -0.1}, "top_p must be between 0 and 1"),
+        ({"top_p": 1.1}, "top_p must be between 0 and 1"),
+    ],
+)
+def test_run_harness_rejects_invalid_sampling_parameters(
+    kwargs: dict,
+    message: str,
+) -> None:
+    with pytest.raises(RuntimeError, match=message):
+        run_harness("test/model", ["Hello"], **kwargs)

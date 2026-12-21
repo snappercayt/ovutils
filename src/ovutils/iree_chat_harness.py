@@ -3,13 +3,12 @@ from __future__ import annotations
 import argparse
 import json
 import time
+from collections.abc import Iterable
 from dataclasses import asdict, dataclass
 from pathlib import Path
-from typing import Iterable
 
 from ovutils.engine import create_engine, validate_backend_dependencies
 from ovutils.model import download_model, download_onnx_model, resolve_model_name
-
 
 DEFAULT_PROMPTS = [
     "Reply with the word ready.",
@@ -78,6 +77,8 @@ def load_prompts(
     split: str,
     prompt_field: str | None,
 ) -> list[str]:
+    if limit < 1:
+        raise RuntimeError("--limit must be at least 1")
     if not dataset:
         return DEFAULT_PROMPTS[:limit]
 
@@ -86,7 +87,7 @@ def load_prompts(
     except ImportError as error:
         raise RuntimeError(
             "The optional datasets package is required. "
-            "Install it with: uv pip install --python {sys.executable} datasets"
+            "Install it with: uv pip install --python <python> datasets"
         ) from error
 
     loaded = load_dataset(dataset, split=f"{split}[:{limit}]")
@@ -125,6 +126,12 @@ def run_harness(
     temperature: float = 0.0,
     top_p: float = 1.0,
 ) -> list[HarnessResult]:
+    if max_tokens < 1:
+        raise RuntimeError("--max-tokens must be at least 1")
+    if temperature < 0 or temperature > 2:
+        raise RuntimeError("temperature must be between 0 and 2")
+    if top_p < 0 or top_p > 1:
+        raise RuntimeError("top_p must be between 0 and 1")
     validate_backend_dependencies(backend)
     resolved_model = resolve_model_name(model_id)
     if backend.lower() == "iree":
@@ -180,7 +187,14 @@ def run_harness(
         except (OSError, RuntimeError, TypeError, ValueError) as caught:
             error = f"{type(caught).__name__}: {caught}"
         elapsed = time.perf_counter() - started
-        tokens = len(engine._encode(answer)) if answer else 0
+        encode = getattr(engine, "_encode", None)
+        if answer and callable(encode):
+            try:
+                tokens = len(encode(answer))
+            except (OSError, RuntimeError, TypeError, ValueError):
+                tokens = len(answer.split())
+        else:
+            tokens = len(answer.split()) if answer else 0
         tokens_per_second = tokens / elapsed if elapsed > 0 else 0.0
         result = HarnessResult(
             name=f"prompt-{index}",

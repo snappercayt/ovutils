@@ -56,14 +56,13 @@ def _onnx_file(model_path: str | Path, prefer_quantized: bool = False) -> Path:
 
 def _onnx_numpy_dtype(elem_type: int) -> Any:
     import numpy as np
-    import onnx
 
     return {
-        onnx.TensorProto.FLOAT: np.float32,
-        onnx.TensorProto.FLOAT16: np.float16,
-        onnx.TensorProto.INT64: np.int64,
-        onnx.TensorProto.INT32: np.int32,
-        onnx.TensorProto.BOOL: np.bool_,
+        1: np.float32,
+        10: np.float16,
+        7: np.int64,
+        6: np.int32,
+        9: np.bool_,
     }.get(elem_type, np.float32)
 
 
@@ -456,7 +455,9 @@ class IREEChatEngine:
         if not input_ids:
             input_ids = [50256]
 
-        past_length = 0
+        # Allocate a single dummy cache position so Vulkan never receives an
+        # empty buffer on the first decoding step.
+        past_length = 1
         sequence_length = len(input_ids)
         cache_names = [
             name
@@ -487,8 +488,8 @@ class IREEChatEngine:
                     dtype=np.int64,
                 )
                 position_ids = np.arange(
-                    past_length,
-                    past_length + sequence_length,
+                    past_length - 1,
+                    past_length - 1 + sequence_length,
                     dtype=np.int64,
                 ).reshape(1, sequence_length)
                 arguments = []

@@ -525,6 +525,10 @@ def test_iree_engine_fake_one_token_generation() -> None:
     assert len(captured) == 1
     arguments = captured[0]
     assert isinstance(arguments[0], np.ndarray)
+    assert isinstance(arguments[1], np.ndarray)
+    assert isinstance(arguments[2], np.ndarray)
+    assert isinstance(arguments[3], np.ndarray)
+    assert isinstance(arguments[14], np.ndarray)
     assert arguments[0].dtype == np.int64
     assert arguments[1].dtype == np.int64
     assert arguments[2].dtype == np.int64
@@ -532,8 +536,8 @@ def test_iree_engine_fake_one_token_generation() -> None:
     assert arguments[0].shape[1] >= 1
     assert arguments[1].shape == (
         1,
-        arguments[0].shape[1],
+        arguments[0].shape[1] + 1,
     )
     assert arguments[2].shape == arguments[0].shape
-    assert arguments[3].shape == (1, 2, 0, 64)
-    assert arguments[14].shape == (1, 2, 0, 64)
+    assert arguments[3].shape == (1, 2, 1, 64)
+    assert arguments[14].shape == (1, 2, 1, 64)
