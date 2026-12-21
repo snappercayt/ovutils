@@ -7,6 +7,7 @@ import os
 import shutil
 import subprocess
 import threading
+import uuid
 from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
@@ -212,6 +213,20 @@ class IREEChatEngine:
         with self.onnx_path.open("rb") as model_file:
             for chunk in iter(lambda: model_file.read(1024 * 1024), b""):
                 digest.update(chunk)
+        external_data = sorted(
+            path
+            for path in self.onnx_path.parent.rglob("*")
+            if path.is_file()
+            and (
+                "onnx_data" in path.name
+                or path.name.startswith(f"{self.onnx_path.name}_data")
+            )
+        )
+        for external_path in external_data:
+            digest.update(external_path.name.encode("utf-8"))
+            with external_path.open("rb") as external_file:
+                for chunk in iter(lambda: external_file.read(1024 * 1024), b""):
+                    digest.update(chunk)
         model_hash = digest.hexdigest()[:16]
         target = self._target()
         try:
@@ -235,13 +250,16 @@ class IREEChatEngine:
                 'uvx --python 3.13 --from "ovutils[iree]" ovutils'
             )
 
+        temp_suffix = uuid.uuid4().hex
+        temp_mlir_path = cache / f".model-{temp_suffix}.mlir"
+        temp_vmfb_path = cache / f".model-{temp_suffix}.vmfb"
         import_command = [
             importer,
             str(self.onnx_path),
             "--opset-version",
             "14",
             "-o",
-            str(mlir_path),
+            str(temp_mlir_path),
         ]
         try:
             subprocess.run(
@@ -251,13 +269,14 @@ class IREEChatEngine:
                 capture_output=True,
                 text=True,
             )
+            temp_mlir_path.replace(mlir_path)
         except subprocess.TimeoutExpired as error:
-            mlir_path.unlink(missing_ok=True)
+            temp_mlir_path.unlink(missing_ok=True)
             raise RuntimeError(
                 f"IREE ONNX import timed out after 1200 seconds: {self.onnx_path}"
             ) from error
         except subprocess.CalledProcessError as error:
-            mlir_path.unlink(missing_ok=True)
+            temp_mlir_path.unlink(missing_ok=True)
             details = (error.stderr or error.stdout or "").strip()
             suffix = f"\n{details[-4000:]}" if details else ""
             raise RuntimeError(
@@ -269,7 +288,7 @@ class IREEChatEngine:
             str(mlir_path),
             "--iree-hal-target-device=vulkan",
             "-o",
-            str(vmfb_path),
+            str(temp_vmfb_path),
         ]
         if target == "gfx1102":
             compile_command.insert(
@@ -288,7 +307,7 @@ class IREEChatEngine:
                 "--iree-hal-target-device=local",
                 "--iree-hal-local-target-device-backends=llvm-cpu",
                 "-o",
-                str(vmfb_path),
+                str(temp_vmfb_path),
             ]
         try:
             subprocess.run(
@@ -298,13 +317,14 @@ class IREEChatEngine:
                 capture_output=True,
                 text=True,
             )
+            temp_vmfb_path.replace(vmfb_path)
         except subprocess.TimeoutExpired as error:
-            vmfb_path.unlink(missing_ok=True)
+            temp_vmfb_path.unlink(missing_ok=True)
             raise RuntimeError(
                 f"IREE Vulkan compile timed out after 1200 seconds: {target}"
             ) from error
         except subprocess.CalledProcessError as error:
-            vmfb_path.unlink(missing_ok=True)
+            temp_vmfb_path.unlink(missing_ok=True)
             details = (error.stderr or error.stdout or "").strip()
             suffix = f"\n{details[-4000:]}" if details else ""
             raise RuntimeError(
