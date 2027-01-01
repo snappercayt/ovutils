@@ -1,13 +1,16 @@
 from __future__ import annotations
 
+import asyncio
 import json
+import math
+import secrets
 import time
 import uuid
-from collections.abc import Iterator
+from collections.abc import AsyncIterator, Iterator
 from typing import Literal, Protocol
 
-from fastapi import FastAPI
-from fastapi.responses import StreamingResponse
+from fastapi import FastAPI, HTTPException
+from fastapi.responses import JSONResponse, StreamingResponse
 from pydantic import BaseModel, Field
 
 from . import __version__
@@ -43,6 +46,7 @@ class ChatRequest(BaseModel):
     top_p: float = Field(default=0.9, ge=0, le=1)
     max_tokens: int = Field(default=512, ge=1, le=32768)
     stream: bool = False
+    stream_options: dict = Field(default_factory=dict)
 
 
 class CompletionRequest(BaseModel):
@@ -52,6 +56,7 @@ class CompletionRequest(BaseModel):
     top_p: float = Field(default=0.9, ge=0, le=1)
     max_tokens: int = Field(default=512, ge=1, le=32768)
     stream: bool = False
+    stream_options: dict = Field(default_factory=dict)
 
 
 class OllamaChatRequest(BaseModel):
@@ -72,8 +77,127 @@ class OllamaShowRequest(BaseModel):
     model: str
 
 
-def create_app(engine: EngineProtocol, model_name: str) -> FastAPI:
+def create_app(
+    engine: EngineProtocol,
+    model_name: str,
+    *,
+    api_token: str | None = None,
+    request_timeout: float = 300.0,
+    concurrency_limit: int = 1,
+) -> FastAPI:
+    if not math.isfinite(request_timeout) or request_timeout <= 0:
+        raise ValueError("request_timeout must be greater than zero")
+    if concurrency_limit <= 0:
+        raise ValueError("concurrency_limit must be at least one")
     app = FastAPI(title="ovutils", version=__version__)
+    semaphore = asyncio.Semaphore(concurrency_limit)
+
+    @app.middleware("http")
+    async def authenticate(request, call_next):
+        if api_token and request.url.path != "/health":
+            authorization = request.headers.get("Authorization", "")
+            expected = f"Bearer {api_token}"
+            if not secrets.compare_digest(authorization, expected):
+                return JSONResponse(
+                    status_code=401,
+                    content={"detail": "Unauthorized"},
+                    headers={"WWW-Authenticate": "Bearer"},
+                )
+        if request.method == "POST":
+            if semaphore.locked():
+                return JSONResponse(
+                    status_code=429,
+                    content={"detail": "Server is busy; retry later"},
+                    headers={"Retry-After": "1"},
+                )
+            await semaphore.acquire()
+            try:
+                return await call_next(request)
+            finally:
+                semaphore.release()
+        return await call_next(request)
+
+    def count_tokens(text: str) -> int:
+        counter = getattr(engine, "count_tokens", None)
+        if counter is not None:
+            try:
+                return int(counter(text))
+            except (AttributeError, RuntimeError, TypeError, ValueError):
+                pass
+        return len(text.strip().split())
+
+    def prompt_text(messages: list[dict[str, str]]) -> str:
+        formatter = getattr(engine, "format_messages", None)
+        if formatter is not None:
+            try:
+                return str(formatter(messages))
+            except (AttributeError, RuntimeError, TypeError, ValueError):
+                pass
+        return "\n".join(
+            f"{message.get('role', 'user').capitalize()}: {message.get('content', '')}"
+            for message in messages
+        )
+
+    def usage(messages: list[dict[str, str]], completion: str) -> dict[str, int]:
+        prompt_tokens = count_tokens(prompt_text(messages))
+        completion_tokens = count_tokens(completion)
+        return {
+            "prompt_tokens": prompt_tokens,
+            "completion_tokens": completion_tokens,
+            "total_tokens": prompt_tokens + completion_tokens,
+        }
+
+    async def generate_bounded(
+        messages: list[dict[str, str]],
+        max_tokens: int,
+        temperature: float,
+        top_p: float,
+    ) -> str:
+        try:
+            return await asyncio.wait_for(
+                asyncio.to_thread(
+                    engine.generate,
+                    messages,
+                    max_tokens,
+                    temperature,
+                    top_p,
+                ),
+                timeout=request_timeout,
+            )
+        except TimeoutError as error:
+            raise HTTPException(
+                status_code=504,
+                detail=f"Generation timed out after {request_timeout:g} seconds",
+            ) from error
+        except RuntimeError as error:
+            raise HTTPException(status_code=503, detail=str(error)) from error
+
+    async def stream_bounded(
+        messages: list[dict[str, str]],
+        max_tokens: int,
+        temperature: float,
+        top_p: float,
+    ) -> AsyncIterator[str]:
+        sentinel = object()
+        iterator = iter(
+            engine.stream(messages, max_tokens, temperature, top_p)
+        )
+        while True:
+            try:
+                item = await asyncio.wait_for(
+                    asyncio.to_thread(next, iterator, sentinel),
+                    timeout=request_timeout,
+                )
+            except TimeoutError:
+                raise HTTPException(
+                    status_code=504,
+                    detail=f"Streaming generation timed out after {request_timeout:g} seconds",
+                )
+            except RuntimeError as error:
+                raise HTTPException(status_code=503, detail=str(error)) from error
+            if item is sentinel:
+                break
+            yield str(item)
 
     def sse(events: Iterator[str], request_id: str) -> Iterator[str]:
         for text in events:
@@ -141,7 +265,7 @@ def create_app(engine: EngineProtocol, model_name: str) -> FastAPI:
         }
 
     @app.post("/api/chat")
-    def ollama_chat(request: OllamaChatRequest):
+    async def ollama_chat(request: OllamaChatRequest):
         messages = [
             message.model_dump(exclude_none=True) for message in request.messages
         ]
@@ -150,11 +274,13 @@ def create_app(engine: EngineProtocol, model_name: str) -> FastAPI:
         temperature = float(options.get("temperature", 0.7))
         top_p = float(options.get("top_p", 0.9))
 
-        def chunks() -> Iterator[str]:
+        async def chunks() -> AsyncIterator[str]:
             if request.stream:
-                for text in engine.stream(
+                pieces = []
+                async for text in stream_bounded(
                     messages, max_tokens, temperature, top_p
                 ):
+                    pieces.append(text)
                     yield json.dumps(
                         {
                             "model": model_name,
@@ -163,6 +289,8 @@ def create_app(engine: EngineProtocol, model_name: str) -> FastAPI:
                             "done": False,
                         }
                     ) + "\n"
+                prompt_eval_count = count_tokens(prompt_text(messages))
+                eval_count = count_tokens("".join(pieces))
                 yield json.dumps(
                     {
                         "model": model_name,
@@ -170,10 +298,12 @@ def create_app(engine: EngineProtocol, model_name: str) -> FastAPI:
                         "message": {"role": "assistant", "content": ""},
                         "done": True,
                         "done_reason": "stop",
+                        "prompt_eval_count": prompt_eval_count,
+                        "eval_count": eval_count,
                     }
                 ) + "\n"
             else:
-                text = engine.generate(
+                text = await generate_bounded(
                     messages, max_tokens, temperature, top_p
                 )
                 yield json.dumps(
@@ -183,6 +313,8 @@ def create_app(engine: EngineProtocol, model_name: str) -> FastAPI:
                         "message": {"role": "assistant", "content": text},
                         "done": True,
                         "done_reason": "stop",
+                        "prompt_eval_count": count_tokens(prompt_text(messages)),
+                        "eval_count": count_tokens(text),
                     }
                 )
 
@@ -192,22 +324,26 @@ def create_app(engine: EngineProtocol, model_name: str) -> FastAPI:
                 media_type="application/x-ndjson",
                 headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
             )
-        payload = json.loads(next(iter(chunks())))
-        return payload
+        payload_text = ""
+        async for chunk in chunks():
+            payload_text = chunk
+        return json.loads(payload_text)
 
     @app.post("/api/generate")
-    def ollama_generate(request: OllamaGenerateRequest):
+    async def ollama_generate(request: OllamaGenerateRequest):
         messages = [{"role": "user", "content": request.prompt}]
         options = request.options
         max_tokens = int(options.get("num_predict", 512))
         temperature = float(options.get("temperature", 0.7))
         top_p = float(options.get("top_p", 0.9))
 
-        def chunks() -> Iterator[str]:
+        async def chunks() -> AsyncIterator[str]:
             if request.stream:
-                for text in engine.stream(
+                pieces = []
+                async for text in stream_bounded(
                     messages, max_tokens, temperature, top_p
                 ):
+                    pieces.append(text)
                     yield json.dumps(
                         {
                             "model": model_name,
@@ -223,10 +359,12 @@ def create_app(engine: EngineProtocol, model_name: str) -> FastAPI:
                         "response": "",
                         "done": True,
                         "done_reason": "stop",
+                        "prompt_eval_count": count_tokens(prompt_text(messages)),
+                        "eval_count": count_tokens("".join(pieces)),
                     }
                 ) + "\n"
             else:
-                text = engine.generate(
+                text = await generate_bounded(
                     messages, max_tokens, temperature, top_p
                 )
                 yield json.dumps(
@@ -236,6 +374,8 @@ def create_app(engine: EngineProtocol, model_name: str) -> FastAPI:
                         "response": text,
                         "done": True,
                         "done_reason": "stop",
+                        "prompt_eval_count": count_tokens(prompt_text(messages)),
+                        "eval_count": count_tokens(text),
                     }
                 )
 
@@ -245,25 +385,59 @@ def create_app(engine: EngineProtocol, model_name: str) -> FastAPI:
                 media_type="application/x-ndjson",
                 headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
             )
-        return json.loads(next(iter(chunks())))
+        payload_text = ""
+        async for chunk in chunks():
+            payload_text = chunk
+        return json.loads(payload_text)
 
     @app.post("/v1/chat/completions", response_model=None)
-    def chat(request: ChatRequest):
+    async def chat(request: ChatRequest):
         messages = [
             message.model_dump(exclude_none=True) for message in request.messages
         ]
         request_id = f"chatcmpl-{uuid.uuid4().hex}"
         if request.stream:
-            events = engine.stream(
-                messages, request.max_tokens, request.temperature, request.top_p
-            )
+            async def chat_sse() -> AsyncIterator[str]:
+                pieces = []
+                async for text in stream_bounded(
+                    messages,
+                    request.max_tokens,
+                    request.temperature,
+                    request.top_p,
+                ):
+                    pieces.append(text)
+                    payload = {
+                        "id": request_id,
+                        "object": "chat.completion.chunk",
+                        "created": int(time.time()),
+                        "model": model_name,
+                        "choices": [
+                            {"index": 0, "delta": {"content": text}, "finish_reason": None}
+                        ],
+                    }
+                    yield f"data: {json.dumps(payload)}\n\n"
+                if request.stream_options.get("include_usage", False):
+                    usage_payload = {
+                        "id": request_id,
+                        "object": "chat.completion.chunk",
+                        "created": int(time.time()),
+                        "model": model_name,
+                        "choices": [],
+                        "usage": usage(messages, "".join(pieces)),
+                    }
+                    yield f"data: {json.dumps(usage_payload)}\n\n"
+                yield "data: [DONE]\n\n"
+
             return StreamingResponse(
-                sse(events, request_id),
+                chat_sse(),
                 media_type="text/event-stream",
                 headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
             )
-        text = engine.generate(
-            messages, request.max_tokens, request.temperature, request.top_p
+        text = await generate_bounded(
+            messages,
+            request.max_tokens,
+            request.temperature,
+            request.top_p,
         )
         return {
             "id": request_id,
@@ -277,20 +451,23 @@ def create_app(engine: EngineProtocol, model_name: str) -> FastAPI:
                     "finish_reason": "stop",
                 }
             ],
-            "usage": {"prompt_tokens": 0, "completion_tokens": 0, "total_tokens": 0},
+            "usage": usage(messages, text),
         }
 
     @app.post("/v1/completions", response_model=None)
-    def completions(request: CompletionRequest):
+    async def completions(request: CompletionRequest):
         messages = [{"role": "user", "content": request.prompt}]
         request_id = f"cmpl-{uuid.uuid4().hex}"
         if request.stream:
-            events = engine.stream(
-                messages, request.max_tokens, request.temperature, request.top_p
-            )
-
-            def text_sse() -> Iterator[str]:
-                for text in events:
+            async def text_sse() -> AsyncIterator[str]:
+                pieces = []
+                async for text in stream_bounded(
+                    messages,
+                    request.max_tokens,
+                    request.temperature,
+                    request.top_p,
+                ):
+                    pieces.append(text)
                     payload = {
                         "id": request_id,
                         "object": "text_completion",
@@ -299,11 +476,24 @@ def create_app(engine: EngineProtocol, model_name: str) -> FastAPI:
                         "choices": [{"index": 0, "text": text, "finish_reason": None}],
                     }
                     yield f"data: {json.dumps(payload)}\n\n"
+                if request.stream_options.get("include_usage", False):
+                    usage_payload = {
+                        "id": request_id,
+                        "object": "text_completion",
+                        "created": int(time.time()),
+                        "model": model_name,
+                        "choices": [],
+                        "usage": usage(messages, "".join(pieces)),
+                    }
+                    yield f"data: {json.dumps(usage_payload)}\n\n"
                 yield "data: [DONE]\n\n"
 
             return StreamingResponse(text_sse(), media_type="text/event-stream")
-        text = engine.generate(
-            messages, request.max_tokens, request.temperature, request.top_p
+        text = await generate_bounded(
+            messages,
+            request.max_tokens,
+            request.temperature,
+            request.top_p,
         )
         return {
             "id": request_id,
@@ -311,6 +501,7 @@ def create_app(engine: EngineProtocol, model_name: str) -> FastAPI:
             "created": int(time.time()),
             "model": model_name,
             "choices": [{"index": 0, "text": text, "finish_reason": "stop"}],
+            "usage": usage(messages, text),
         }
 
     return app

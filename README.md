@@ -71,6 +71,51 @@ uvx ovutils serve OpenVINO/Phi-3.5-mini-instruct-int4-ov
 
 It listens on `http://127.0.0.1:8000` by default.
 
+The loopback default is intentionally the only unauthenticated exposure mode.
+To bind to another interface, provide a Bearer API token:
+
+```bash
+uvx ovutils serve org/model --host 0.0.0.0 --api-token "$OVUTILS_API_TOKEN"
+```
+
+Non-loopback hosts are rejected unless a Bearer token is configured. Loopback
+hosts such as `127.0.0.1`, `localhost`, and `::1` remain the safe default.
+
+You can also set `OVUTILS_API_TOKEN` and use the token in API requests:
+
+```bash
+curl http://127.0.0.1:8000/v1/models \
+  -H "Authorization: Bearer $OVUTILS_API_TOKEN"
+```
+
+For a container or reverse-proxy deployment, keep ovutils bound to loopback
+inside the container/network namespace and let the proxy terminate TLS:
+
+```bash
+OVUTILS_API_TOKEN="$(openssl rand -hex 32)"
+export OVUTILS_API_TOKEN
+
+uvx ovutils serve org/model --host 127.0.0.1 --port 8000
+```
+
+Do not expose the listener directly over an untrusted network. Store
+`OVUTILS_API_TOKEN` in the process environment or a secret manager, and avoid
+passing it as command output or in shell history. In a reverse proxy, forward
+`Authorization` unchanged and enable TLS, request size limits, and access logs.
+
+Generation limits can be configured per server:
+
+```bash
+uvx ovutils serve org/model \
+  --api-token "$OVUTILS_API_TOKEN" \
+  --request-timeout 300 \
+  --concurrency-limit 1
+```
+
+`--request-timeout` returns HTTP 504 when one generation exceeds its deadline.
+`--concurrency-limit` returns HTTP 429 when no request slot is available.
+The defaults are 300 seconds and one concurrent generation.
+
 This is a lightweight, single-model development and proof-of-concept server.
 It is designed for quick iteration: try models from Hugging Face or local
 OpenVINO files, chat through the terminal or API, and move through ideas quickly.
@@ -174,6 +219,13 @@ Configure a Hugging Face token and friendly model aliases:
 ```bash
 uvx ovutils setup
 ```
+
+Setup can also store a Bearer API token, default host and port, generation
+timeout, and concurrency limit. API tokens are saved with restricted
+configuration-file permissions. Environment variables take precedence:
+
+- `OVUTILS_API_TOKEN`
+- `OVUTILS_CONFIG_DIR`
 
 Configuration is stored with restricted permissions in:
 

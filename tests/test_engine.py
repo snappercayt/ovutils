@@ -50,6 +50,27 @@ def test_engine_uses_shared_lock_and_gguf_reader(tmp_path, monkeypatch) -> None:
     assert args == (str(gguf), "CPU")
     assert kwargs == {}
 
+def test_engine_stream_yields_callback_tokens_incrementally(tmp_path, monkeypatch) -> None:
+    import threading
+
+    release_second = threading.Event()
+
+    class StreamingPipeline(FakePipeline):
+        def generate(self, prompt, config, *args):
+            streamer = args[0]
+            streamer.write("first")
+            assert release_second.wait(timeout=1)
+            streamer.write("second")
+            return "firstsecond"
+
+    monkeypatch.setattr(engine.ov_genai, "LLMPipeline", StreamingPipeline)
+    chat_engine = engine.ChatEngine(tmp_path / "model.xml", "CPU")
+    stream = iter(chat_engine.stream([{"role": "user", "content": "Hi"}]))
+
+    assert next(stream) == "first"
+    release_second.set()
+    assert next(stream) == "second"
+
 
 def test_engine_uses_native_chat_template(tmp_path, monkeypatch) -> None:
     class Tokenizer:
@@ -67,6 +88,60 @@ def test_engine_uses_native_chat_template(tmp_path, monkeypatch) -> None:
     chat_engine = engine.ChatEngine(tmp_path / "model.xml", "CPU")
     prompt = chat_engine.format_messages([{"role": "user", "content": "Hello"}])
     assert prompt == "user:Hello"
+
+
+@pytest.mark.parametrize(
+    ("host", "loopback"),
+    [
+        ("127.0.0.1", True),
+        ("127.42.0.1", True),
+        ("localhost", True),
+        ("::1", True),
+        ("[::1]", True),
+        ("0.0.0.0", False),
+        ("192.168.1.10", False),
+    ],
+)
+def test_loopback_host_detection(host, loopback) -> None:
+    from ovutils.cli import is_loopback_host
+
+    assert is_loopback_host(host) is loopback
+
+
+def test_build_parser_exposes_server_safety_options() -> None:
+    from ovutils.cli import build_parser
+
+    parser = build_parser()
+    args = parser.parse_args(
+        [
+            "serve",
+            "test/model",
+            "--host",
+            "127.0.0.1",
+            "--port",
+            "9000",
+            "--api-token",
+            "secret",
+            "--request-timeout",
+            "45",
+            "--concurrency-limit",
+            "2",
+        ]
+    )
+
+    assert args.host == "127.0.0.1"
+    assert args.port == 9000
+    assert args.api_token == "secret"
+    assert args.request_timeout == 45
+    assert args.concurrency_limit == 2
+
+
+def test_non_loopback_server_requires_api_token(monkeypatch) -> None:
+    monkeypatch.delenv("OVUTILS_API_TOKEN", raising=False)
+    from ovutils.cli import main
+
+    with pytest.raises(SystemExit, match="1"):
+        main(["serve", "test/model", "--host", "0.0.0.0"])
 
 
 def test_root_shorthand_is_dispatched_as_run(monkeypatch) -> None:
