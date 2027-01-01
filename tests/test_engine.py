@@ -438,11 +438,17 @@ def test_distilgpt2_profile_matches_iree_vulkan() -> None:
     assert profile.status == "experimental"
 
 
-def test_qwen3_profile_is_registered_but_experimental() -> None:
+def test_qwen3_profile_is_registered_but_experimental(tmp_path) -> None:
     from ovutils.compatibility import find_profile, inspect_model
 
-    inspection = inspect_model("Qwen/Qwen3-0.6B", "/tmp")
-    profile = find_profile("Qwen/Qwen3-0.6B", inspection)
+    model_id = "OpenVINO/Qwen3-0.6B-int4-ov"
+    (tmp_path / "config.json").write_text(
+        '{"architectures":["Qwen3ForCausalLM"],"model_type":"qwen3"}',
+        encoding="utf-8",
+    )
+    (tmp_path / "model.onnx").touch()
+    inspection = inspect_model(model_id, tmp_path)
+    profile = find_profile(model_id, inspection)
 
     assert profile is not None
     assert profile.format == "onnx"
