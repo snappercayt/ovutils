@@ -1,11 +1,13 @@
 from pathlib import Path
 
 from ovutils.model import (
+    download_model,
     download_onnx_model,
     is_onnx_model,
     is_openvino_model,
     parse_model_source,
     resolve_model_name,
+    search_models,
 )
 
 
@@ -37,6 +39,19 @@ def test_explicit_huggingface_source() -> None:
 def test_explicit_openvino_source() -> None:
     source = parse_model_source("ov:org/model")
     assert (source.kind, source.value) == ("ov", "org/model")
+
+
+def test_explicit_gguf_and_file_sources(tmp_path: Path) -> None:
+    gguf = tmp_path / "model.gguf"
+    gguf.touch()
+    model_dir = tmp_path / "model"
+    model_dir.mkdir()
+
+    gguf_source = parse_model_source(f"gguf:{gguf}")
+    file_source = parse_model_source(f"file:{model_dir}")
+
+    assert (gguf_source.kind, gguf_source.value) == ("gguf", str(gguf))
+    assert (file_source.kind, file_source.value) == ("file", str(model_dir))
 
 
 def test_bare_model_defaults_to_huggingface() -> None:
@@ -87,3 +102,29 @@ def test_onnx_downloader_includes_quantized_patterns(
     assert isinstance(allow_patterns, list)
     assert "onnx/model_int8.onnx" in allow_patterns
     assert "onnx/model_quantized.onnx" in allow_patterns
+
+
+def test_local_gguf_download_returns_resolved_path(tmp_path: Path) -> None:
+    gguf = tmp_path / "model.gguf"
+    gguf.touch()
+
+    assert download_model(f"gguf:{gguf}") == gguf.resolve()
+
+
+def test_search_models_openvino_filter(monkeypatch) -> None:
+    captured = {}
+
+    class FakeHfApi:
+        def __init__(self, token=None):
+            captured["token"] = token
+
+        def list_models(self, **kwargs):
+            captured["kwargs"] = kwargs
+            return [type("Model", (), {"id": "OpenVINO/test-model"})()]
+
+    monkeypatch.setattr("ovutils.model.HfApi", FakeHfApi)
+
+    result = search_models("qwen", openvino_only=True, token="test-token")
+
+    assert result == ["OpenVINO/test-model"]
+    assert captured["kwargs"]["search"] == "qwen OpenVINO"

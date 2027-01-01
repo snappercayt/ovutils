@@ -9,10 +9,13 @@ from pathlib import Path
 @dataclass
 class Config:
     hf_token: str | None = None
+    api_token: str | None = None
     aliases: dict[str, str] = field(default_factory=dict)
     default_device: str = "CPU"
     default_host: str = "127.0.0.1"
     default_port: int = 8000
+    request_timeout: float = 300.0
+    concurrency_limit: int = 1
 
 
 def config_dir() -> Path:
@@ -44,10 +47,13 @@ def load_config() -> Config:
     aliases = data.get("aliases")
     return Config(
         hf_token=data.get("hf_token"),
+        api_token=data.get("api_token"),
         aliases=aliases if isinstance(aliases, dict) else {},
         default_device=data.get("default_device", "CPU"),
         default_host=data.get("default_host", "127.0.0.1"),
         default_port=int(data.get("default_port", 8000)),
+        request_timeout=float(data.get("request_timeout", 300.0)),
+        concurrency_limit=int(data.get("concurrency_limit", 1)),
     )
 
 
@@ -58,10 +64,13 @@ def save_config(config: Config) -> Path:
         json.dumps(
             {
                 "hf_token": config.hf_token,
+                "api_token": config.api_token,
                 "aliases": config.aliases,
                 "default_device": config.default_device,
                 "default_host": config.default_host,
                 "default_port": config.default_port,
+                "request_timeout": config.request_timeout,
+                "concurrency_limit": config.concurrency_limit,
             },
             indent=2,
         ),

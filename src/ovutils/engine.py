@@ -9,6 +9,7 @@ import warnings
 from collections.abc import Iterator
 from dataclasses import dataclass
 from pathlib import Path
+from queue import Queue
 from typing import Any, Protocol
 
 import openvino_genai as ov_genai
@@ -172,6 +173,26 @@ class ChatEngine:
         parts.append("Assistant:")
         return "\n".join(parts)
 
+    def count_tokens(self, text: str) -> int:
+        if self.tokenizer is None:
+            return len(text.strip().split())
+        encode = getattr(self.tokenizer, "encode", None)
+        if encode is None:
+            return len(text.strip().split())
+        try:
+            try:
+                result = encode(text, add_special_tokens=False)
+            except TypeError:
+                result = encode(text)
+        except (AttributeError, RuntimeError, TypeError, ValueError):
+            return len(text.strip().split())
+        ids = getattr(result, "ids", None)
+        if ids is not None:
+            return len(ids)
+        if isinstance(result, (list, tuple)):
+            return len(result)
+        return len(text.strip().split())
+
     def generate(
         self,
         messages: list[dict[str, str]],
@@ -193,24 +214,35 @@ class ChatEngine:
     ) -> Iterator[str]:
         prompt = self.format_messages(messages)
         config = self.generation_config(max_new_tokens, temperature, top_p)
+        queue: Queue[str | Exception | None] = Queue()
 
         class Streamer:
-            def __init__(self) -> None:
-                self.queue: list[str] = []
-
             def write(self, token: str) -> bool:
-                self.queue.append(str(token))
+                queue.put(str(token))
                 return False
 
-        streamer = Streamer()
-        with self.lock:
+        def generate() -> None:
             try:
-                self.pipeline.generate(prompt, config, streamer)
-            except TypeError:
-                # Compatibility for OpenVINO GenAI builds whose Python API expects
-                # a callable streamer rather than a streamer object.
-                self.pipeline.generate(prompt, config, streamer.write)
-        yield from streamer.queue
+                with self.lock:
+                    try:
+                        self.pipeline.generate(prompt, config, Streamer())
+                    except TypeError:
+                        # Compatibility with builds that expect a callable streamer.
+                        self.pipeline.generate(prompt, config, Streamer().write)
+            except (RuntimeError, TypeError, ValueError, OSError) as error:
+                queue.put(error)
+            finally:
+                queue.put(None)
+
+        worker = threading.Thread(target=generate, name="ovutils-stream", daemon=True)
+        worker.start()
+        while True:
+            item = queue.get()
+            if item is None:
+                break
+            if isinstance(item, BaseException):
+                raise item
+            yield item
 
 
 def create_engine(

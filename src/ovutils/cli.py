@@ -2,6 +2,8 @@ from __future__ import annotations
 
 import argparse
 import importlib
+import ipaddress
+import math
 import os
 import re
 import shutil
@@ -43,6 +45,17 @@ def terminal_console():
         return BasicConsole()
 
 
+def is_loopback_host(host: str) -> bool:
+    normalized = host.strip().lower().strip("[]")
+    if normalized == "localhost":
+        return True
+    try:
+        address = ipaddress.ip_address(normalized)
+        return address.is_loopback
+    except ValueError:
+        return False
+
+
 def ask(prompt: str, default: str | None = None, password: bool = False) -> str:
     try:
         prompt_module = importlib.import_module("prompt_toolkit")
@@ -77,6 +90,12 @@ def run_setup() -> None:
         default=config.hf_token or "",
     ).strip()
     config.hf_token = token or None
+    api_token = ask(
+        "API Bearer token",
+        password=True,
+        default=config.api_token or "",
+    ).strip()
+    config.api_token = api_token or None
     config.default_device = (
         ask(
             "Default OpenVINO device",
@@ -95,6 +114,18 @@ def run_setup() -> None:
             default=str(config.default_port),
         )
     )
+    config.request_timeout = float(
+        ask(
+            "Request timeout seconds",
+            default=str(config.request_timeout),
+        )
+    )
+    config.concurrency_limit = int(
+        ask(
+            "Maximum concurrent API requests",
+            default=str(config.concurrency_limit),
+        )
+    )
 
     while True:
         alias = ask("Model alias (Enter to finish)", default="")
@@ -106,6 +137,8 @@ def run_setup() -> None:
     path = save_config(config)
     if config.hf_token:
         os.environ["HF_TOKEN"] = config.hf_token
+    if config.api_token:
+        os.environ["OVUTILS_API_TOKEN"] = config.api_token
     console.print(f"[green]Saved[/green] setup to {path}")
 
 
@@ -304,8 +337,8 @@ def build_parser() -> argparse.ArgumentParser:
 
     serve = sub.add_parser("serve", help="Start an OpenAI-compatible server")
     serve.add_argument("model", help="Hugging Face model ID or alias")
-    serve.add_argument("--host", default="127.0.0.1")
-    serve.add_argument("--port", type=int, default=8000)
+    serve.add_argument("--host")
+    serve.add_argument("--port", type=int)
     serve.add_argument("--device", default="CPU")
     serve.add_argument(
         "--backend",
@@ -315,6 +348,20 @@ def build_parser() -> argparse.ArgumentParser:
     serve.add_argument("--max-tokens", type=int, default=512)
     serve.add_argument("--revision")
     serve.add_argument("--token")
+    serve.add_argument(
+        "--api-token",
+        help="Require Bearer authentication on API endpoints",
+    )
+    serve.add_argument(
+        "--request-timeout",
+        type=float,
+        help="Maximum seconds for one generation request",
+    )
+    serve.add_argument(
+        "--concurrency-limit",
+        type=int,
+        help="Maximum concurrent API generation requests",
+    )
     serve.add_argument(
         "--chat",
         action="store_true",
@@ -483,6 +530,45 @@ def main(argv: list[str] | None = None) -> None:
     elif args.command == "serve":
         if args.token:
             os.environ["HF_TOKEN"] = args.token
+        config = load_config()
+        host = args.host or config.default_host
+        port = args.port if args.port is not None else config.default_port
+        api_token = (
+            args.api_token
+            or os.environ.get("OVUTILS_API_TOKEN")
+            or config.api_token
+        )
+        request_timeout = (
+            args.request_timeout
+            if args.request_timeout is not None
+            else config.request_timeout
+        )
+        concurrency_limit = (
+            args.concurrency_limit
+            if args.concurrency_limit is not None
+            else config.concurrency_limit
+        )
+        if not host.strip():
+            terminal_console().print(
+                "[bold red]Server host cannot be empty[/bold red]"
+            )
+            raise SystemExit(1)
+        if not math.isfinite(request_timeout) or request_timeout <= 0:
+            terminal_console().print(
+                "[bold red]Request timeout must be greater than zero[/bold red]"
+            )
+            raise SystemExit(1)
+        if concurrency_limit <= 0:
+            terminal_console().print(
+                "[bold red]Concurrency limit must be at least one[/bold red]"
+            )
+            raise SystemExit(1)
+        if not is_loopback_host(host) and not api_token:
+            terminal_console().print(
+                "[bold red]Refusing to expose the API without authentication[/bold red]: "
+                "use --api-token or set OVUTILS_API_TOKEN when binding to a non-loopback host."
+            )
+            raise SystemExit(1)
         try:
             engine, model_name = load_engine(
                 args.model,
@@ -494,13 +580,19 @@ def main(argv: list[str] | None = None) -> None:
         except RuntimeError as error:
             terminal_console().print(f"[bold red]Error[/bold red]: {error}")
             raise SystemExit(1) from None
-        app = create_app(engine, model_name)
+        app = create_app(
+            engine,
+            model_name,
+            api_token=api_token,
+            request_timeout=request_timeout,
+            concurrency_limit=concurrency_limit,
+        )
         if args.chat:
             server = uvicorn.Server(
                 uvicorn.Config(
                     app,
-                    host=args.host,
-                    port=args.port,
+                    host=host,
+                    port=port,
                     log_level="info",
                 )
             )
@@ -511,7 +603,7 @@ def main(argv: list[str] | None = None) -> None:
             )
             server_thread.start()
             terminal_console().print(
-                f"[green]API[/green]: http://{args.host}:{args.port}/v1"
+                f"[green]API[/green]: http://{host}:{port}/v1"
             )
             run_chat(
                 args.model,
@@ -520,16 +612,16 @@ def main(argv: list[str] | None = None) -> None:
                 backend=args.backend,
                 engine=engine,
                 model_name=model_name,
-                api_host=args.host,
-                api_port=args.port,
+                api_host=host,
+                api_port=port,
                 revision=args.revision,
                 token=args.token,
             )
         else:
             uvicorn.run(
                 app,
-                host=args.host,
-                port=args.port,
+                host=host,
+                port=port,
                 log_level="info",
             )
     elif args.command == "export":

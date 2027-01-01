@@ -369,6 +369,9 @@ class IREEChatEngine:
             return []
         return [ord(character) % 50257 for character in text]
 
+    def count_tokens(self, text: str) -> int:
+        return len(self._encode(text))
+
     def _decode(self, token_ids: list[int]) -> str:
         if self.tokenizer is not None:
             return self.tokenizer.decode(
