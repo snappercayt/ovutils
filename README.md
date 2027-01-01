@@ -116,6 +116,30 @@ uvx ovutils serve org/model \
 `--concurrency-limit` returns HTTP 429 when no request slot is available.
 The defaults are 300 seconds and one concurrent generation.
 
+The timeout is one deadline for the complete request, including generation
+startup and streaming. If timeout occurs after SSE or NDJSON headers are
+already sent, ovutils terminates the stream and emits a timeout error event
+instead of changing the already-established HTTP status.
+
+Every response includes `X-Request-ID`. The identifier can be included in
+support requests and matches structured server lifecycle logs. Logs do not
+include API tokens, authorization headers, prompts, or generated responses.
+
+## Stability in 0.6.0
+
+ovutils 0.6.0 keeps one concurrency slot occupied for the complete lifetime of
+chat and text streams. Overlapping streams share the same limit, and excess
+requests return HTTP 429.
+
+Each request has one monotonic timeout budget that includes generation startup
+and streaming. Requests that expire before headers are sent return HTTP 504.
+Streaming requests that expire after headers are sent end with a timeout error
+event.
+
+Usage responses include `prompt_tokens`, `completion_tokens`, and
+`total_tokens`. They also identify whether counts come from a provider,
+native tokenizer encoding, or a deterministic estimated fallback.
+
 This is a lightweight, single-model development and proof-of-concept server.
 It is designed for quick iteration: try models from Hugging Face or local
 OpenVINO files, chat through the terminal or API, and move through ideas quickly.
@@ -233,6 +257,10 @@ Configuration is stored with restricted permissions in:
 - Windows: `%APPDATA%\ovutils\config.json`
 
 Set `OVUTILS_CONFIG_DIR` to use another configuration directory.
+
+Report security vulnerabilities privately through the
+[security policy](SECURITY.md). Do not use public issues for vulnerability
+reports.
 
 ## Optional features
 

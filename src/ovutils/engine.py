@@ -193,6 +193,24 @@ class ChatEngine:
             return len(result)
         return len(text.strip().split())
 
+    @property
+    def token_count_method(self) -> str:
+        return "exact" if getattr(self.tokenizer, "encode", None) is not None else "estimated"
+
+    def get_usage(
+        self,
+        messages: list[dict[str, str]],
+        completion: str,
+    ) -> dict[str, int | str]:
+        prompt_tokens = self.count_tokens(self.format_messages(messages))
+        completion_tokens = self.count_tokens(completion)
+        return {
+            "prompt_tokens": prompt_tokens,
+            "completion_tokens": completion_tokens,
+            "total_tokens": prompt_tokens + completion_tokens,
+            "token_count_method": self.token_count_method,
+        }
+
     def generate(
         self,
         messages: list[dict[str, str]],
