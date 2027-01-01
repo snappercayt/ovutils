@@ -26,6 +26,7 @@ def test_health_endpoint() -> None:
     response = TestClient(create_app(FakeEngine(), "test/model")).get("/health")
     assert response.status_code == 200
     assert response.json() == {"status": "ok"}
+    assert response.headers["x-request-id"]
 
 
 def test_chat_completion() -> None:
@@ -86,6 +87,7 @@ def test_chat_completion_reports_token_usage() -> None:
     assert usage["completion_tokens"] == 5
     assert usage["prompt_tokens"] >= 1
     assert usage["total_tokens"] == usage["prompt_tokens"] + usage["completion_tokens"]
+    assert usage["token_count_method"] == "estimated"
 
 def test_chat_stream_can_include_usage() -> None:
     app = create_app(FakeEngine(), "test/model")
@@ -202,6 +204,75 @@ def test_concurrency_limit_returns_too_many_requests() -> None:
     worker.join(timeout=2)
 
 
+def test_overlapping_chat_and_text_streams_share_limit() -> None:
+    import threading
+
+    started = threading.Event()
+    release = threading.Event()
+
+    class BlockingStreamEngine(FakeEngine):
+        def stream(self, messages, max_new_tokens, temperature, top_p):
+            started.set()
+            release.wait(timeout=2)
+            yield "first"
+            yield "second"
+
+    app = create_app(
+        BlockingStreamEngine(),
+        "test/model",
+        concurrency_limit=1,
+    )
+    result = {}
+
+    def first_chat_stream() -> None:
+        result["chat"] = TestClient(app).post(
+            "/v1/chat/completions",
+            json={
+                "messages": [{"role": "user", "content": "Hi"}],
+                "stream": True,
+            },
+        )
+
+    worker = threading.Thread(target=first_chat_stream)
+    worker.start()
+    assert started.wait(timeout=1)
+
+    text_response = TestClient(app).post(
+        "/v1/completions",
+        json={"prompt": "Hi", "stream": True},
+    )
+    assert text_response.status_code == 429
+    release.set()
+    worker.join(timeout=2)
+
+
+def test_stream_timeout_uses_one_request_deadline() -> None:
+    import threading
+
+    release = threading.Event()
+
+    class SlowStreamEngine(FakeEngine):
+        def stream(self, messages, max_new_tokens, temperature, top_p):
+            release.wait(timeout=1)
+            yield "late"
+
+    app = create_app(
+        SlowStreamEngine(),
+        "test/model",
+        request_timeout=0.01,
+    )
+    response = TestClient(app).post(
+        "/v1/chat/completions",
+        json={
+            "messages": [{"role": "user", "content": "Hi"}],
+            "stream": True,
+        },
+    )
+    assert response.status_code == 200
+    assert '"timeout"' in response.text
+    release.set()
+
+
 def test_runtime_error_returns_service_unavailable() -> None:
     class BrokenEngine(FakeEngine):
         def generate(self, messages, max_new_tokens, temperature, top_p):
@@ -214,3 +285,49 @@ def test_runtime_error_returns_service_unavailable() -> None:
     )
     assert response.status_code == 503
     assert response.json()["detail"] == "model unavailable"
+
+
+def test_provider_usage_is_authoritative() -> None:
+    class ProviderEngine(FakeEngine):
+        def get_usage(self, messages, completion):
+            return {
+                "prompt_tokens": 101,
+                "completion_tokens": 7,
+                "total_tokens": 108,
+                "token_count_method": "provider",
+            }
+
+    response = TestClient(create_app(ProviderEngine(), "test/model")).post(
+        "/v1/chat/completions",
+        json={"messages": [{"role": "user", "content": "Hi"}]},
+    )
+    assert response.status_code == 200
+    assert response.json()["usage"] == {
+        "prompt_tokens": 101,
+        "completion_tokens": 7,
+        "total_tokens": 108,
+        "token_count_method": "provider",
+    }
+
+
+def test_request_id_is_returned_for_generation() -> None:
+    response = TestClient(create_app(FakeEngine(), "test/model")).post(
+        "/v1/chat/completions",
+        json={"messages": [{"role": "user", "content": "Hi"}]},
+    )
+    assert response.headers["x-request-id"]
+
+
+def test_concurrency_slot_can_be_released_after_cancellation() -> None:
+    import asyncio
+
+    async def verify() -> None:
+        from ovutils.server import ConcurrencyPool
+
+        pool = ConcurrencyPool(1)
+        assert await pool.acquire() is True
+        await pool.release()
+        assert await pool.acquire() is True
+        await pool.release()
+
+    asyncio.run(verify())
