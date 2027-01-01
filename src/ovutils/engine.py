@@ -345,15 +345,15 @@ class ChatEngineProtocol(Protocol):
     def generate(
         self,
         messages: list[dict[str, str]],
-        max_new_tokens: int = 512,
-        temperature: float = 0.7,
-        top_p: float = 0.9,
+        max_new_tokens: int,
+        temperature: float,
+        top_p: float,
     ) -> str: ...
 
     def stream(
         self,
         messages: list[dict[str, str]],
-        max_new_tokens: int = 512,
-        temperature: float = 0.7,
-        top_p: float = 0.9,
+        max_new_tokens: int,
+        temperature: float,
+        top_p: float,
     ) -> Iterator[str]: ...

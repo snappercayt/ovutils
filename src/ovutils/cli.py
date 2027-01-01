@@ -334,7 +334,7 @@ def run_chat(
             continue
         messages.append({"role": "user", "content": text})
         console.print("[bold magenta]Assistant[/bold magenta]")
-        answer = engine.generate(messages, max_tokens)
+        answer = engine.generate(messages, max_tokens, 0.7, 0.9)
         try:
             rich_markdown = importlib.import_module("rich.markdown")
             console.print(rich_markdown.Markdown(answer))

@@ -123,7 +123,7 @@ def format_diagnostics(report: DiagnosticReport) -> list[str]:
         f"- iree-compile: {yes_no(report.iree_compile)}",
     ]
     if (
-        report.python313
+        report.python_313
         and report.gil_enabled
         and report.iree_runtime
         and report.iree_import_onnx
