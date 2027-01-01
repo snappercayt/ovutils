@@ -64,6 +64,10 @@ def test_distilgpt2_alias() -> None:
     assert resolve_model_name("distilgpt2") == "Xenova/distilgpt2"
 
 
+def test_qwen3_alias() -> None:
+    assert resolve_model_name("qwen3") == "OpenVINO/Qwen3-0.6B-int4-ov"
+
+
 def test_onnx_model_file_is_detected(tmp_path: Path) -> None:
     onnx_file = tmp_path / "model.onnx"
     onnx_file.touch()

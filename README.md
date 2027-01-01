@@ -21,7 +21,17 @@ uvx ovutils run ./Phi-3.5-mini-instruct-openvino-int4
 Then try an OpenVINO-ready Hugging Face repository:
 
 ```bash
-uvx ovutils run OpenVINO/Phi-3.5-mini-instruct-int4-ov
+uvx ovutils run qwen3
+```
+
+`qwen3` is a friendly alias for
+`OpenVINO/Qwen3-0.6B-int4-ov`, a compact INT4 model suitable for a first CPU
+test. Browse more [OpenVINO LLM repositories](https://huggingface.co/collections/OpenVINO/llm),
+or use a full repository ID when you want to select a specific model and
+quantization:
+
+```bash
+uvx ovutils run OpenVINO/Qwen3-0.6B-int4-ov
 ```
 
 GGUF is also supported when you already have a local file:
@@ -52,12 +62,6 @@ uvx ovutils search coder --openvino
 The configured Hugging Face token or `HF_TOKEN`/`HF_HUB_TOKEN` is used
 automatically for private repositories and model search.
 
-Try a small Intel/OpenVINO model from Hugging Face:
-
-```bash
-uvx ovutils run OpenVINO/Qwen2.5-Coder-0.5B-Instruct-int4-ov
-```
-
 Linux, macOS, and Windows are supported wherever both `uvx` and OpenVINO provide
 compatible wheels. Hardware support depends on the selected OpenVINO device.
 
@@ -66,7 +70,7 @@ compatible wheels. Hardware support depends on the selected OpenVINO device.
 Start a server:
 
 ```bash
-uvx ovutils serve OpenVINO/Phi-3.5-mini-instruct-int4-ov
+uvx ovutils serve qwen3
 ```
 
 It listens on `http://127.0.0.1:8000` by default.
@@ -151,7 +155,7 @@ servers.
 curl http://127.0.0.1:8000/v1/chat/completions \
   -H "Content-Type: application/json" \
   -d '{
-    "model": "OpenVINO/Phi-3.5-mini-instruct-int4-ov",
+    "model": "OpenVINO/Qwen3-0.6B-int4-ov",
     "messages": [{"role": "user", "content": "Hello"}],
     "stream": false
   }'
@@ -178,7 +182,7 @@ For example:
 ```bash
 curl http://127.0.0.1:8000/api/generate \
   -H "Content-Type: application/json" \
-  -d '{"model":"OpenVINO/Qwen2.5-Coder-0.5B-Instruct-int4-ov","prompt":"Hello","stream":false}'
+  -d '{"model":"OpenVINO/Qwen3-0.6B-int4-ov","prompt":"Hello","stream":false}'
 ```
 
 ## Production model serving
@@ -195,7 +199,7 @@ enterprise serving and Intel-optimized production workloads.
 Run the terminal chat and API together with the same loaded model:
 
 ```bash
-uvx ovutils serve OpenVINO/Phi-3.5-mini-instruct-int4-ov \
+uvx ovutils serve qwen3 \
   --host 127.0.0.1 --port 8000 --chat
 ```
 
@@ -203,7 +207,7 @@ uvx ovutils serve OpenVINO/Phi-3.5-mini-instruct-int4-ov \
 
 ```bash
 # Select CPU or another available OpenVINO device
-uvx ovutils run OpenVINO/Phi-3.5-mini-instruct-int4-ov --device GPU
+uvx ovutils run qwen3 --device GPU
 
 # Use a local OpenVINO model directory
 uvx ovutils run ./Phi-3.5-mini-instruct-openvino-int4 --device CPU
@@ -212,7 +216,7 @@ uvx ovutils run ./Phi-3.5-mini-instruct-openvino-int4 --device CPU
 uvx ovutils run ./model.gguf --device GPU
 
 # Custom API address
-uvx ovutils serve OpenVINO/Phi-3.5-mini-instruct-int4-ov \
+uvx ovutils serve qwen3 \
   --host 0.0.0.0 --port 8000
 ```
 
@@ -271,7 +275,7 @@ Extras are installed only when explicitly requested.
 Adds Rich Markdown and Prompt Toolkit input with command history:
 
 ```bash
-uvx "ovutils[tui]" OpenVINO/Phi-3.5-mini-instruct-int4-ov
+uvx "ovutils[tui]" qwen3
 ```
 
 The base command falls back to standard terminal input and output.
@@ -430,7 +434,7 @@ Before installing or testing a version that has not reached PyPI:
 
 ```bash
 uvx --from git+https://github.com/snappercayt/ovutils \
-  ovutils OpenVINO/Phi-3.5-mini-instruct-int4-ov
+  ovutils qwen3
 ```
 
 ## Development

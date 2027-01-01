@@ -10,8 +10,8 @@ from ovutils.model import download_model
     os.environ.get("OVUTILS_RELEASE_SMOKE") != "1",
     reason="Real-model smoke test is only enabled during release validation",
 )
-def test_qwen25_coder_openvino_model_smoke() -> None:
-    model_id = "OpenVINO/Qwen2.5-Coder-0.5B-Instruct-int4-ov"
+def test_qwen3_openvino_model_smoke() -> None:
+    model_id = "OpenVINO/Qwen3-0.6B-int4-ov"
     model_path = download_model(model_id)
     chat_engine = ChatEngine(model_path, "CPU")
 
