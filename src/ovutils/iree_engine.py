@@ -86,7 +86,7 @@ class IREEChatEngine:
         self.onnx_path = _onnx_file(model_path, prefer_quantized=cpu_like)
         self.onnx_inputs = self._onnx_inputs()
         self.mlir_path, self.vmfb_path = self._prepare_model()
-        driver = "vulkan" if self.device.lower() in {"vulkan", "gpu", "auto"} else "local-task"
+        driver = self._hal_driver()
 
         try:
             self.bound_module = iree_runtime.load_vm_flatbuffer_file(
@@ -94,6 +94,13 @@ class IREEChatEngine:
                 driver=driver,
             )
         except (OSError, RuntimeError, ValueError) as error:
+            if driver == "vulkan":
+                raise RuntimeError(
+                    "Could not load IREE model on Vulkan: the Vulkan HAL "
+                    "device was unavailable or incompatible. "
+                    "Run `uvx ovutils diagnose`; the RX 7600 smoke profile "
+                    "uses the generic RDNA3 Vulkan target."
+                ) from error
             raise RuntimeError(
                 f"Could not load IREE model on {self.device}: {error}"
             ) from error
@@ -203,10 +210,22 @@ class IREEChatEngine:
     def _target(self) -> str:
         normalized = self.device.lower()
         if normalized in {"gfx1102", "rx7600", "7600"}:
-            return "gfx1102"
+            return "rdna3"
         if normalized in {"cpu", "local-task", "llvm"}:
             return "llvm-cpu"
         return "rdna3"
+
+    def _hal_driver(self) -> str:
+        if self.device.lower() in {
+            "vulkan",
+            "gpu",
+            "auto",
+            "rx7600",
+            "7600",
+            "gfx1102",
+        }:
+            return "vulkan"
+        return "local-task"
 
     def _prepare_model(self) -> tuple[Path, Path]:
         digest = hashlib.sha256()

@@ -441,7 +441,7 @@ def test_distilgpt2_profile_matches_iree_vulkan() -> None:
 def test_qwen3_profile_is_registered_but_experimental(tmp_path) -> None:
     from ovutils.compatibility import find_profile, inspect_model
 
-    model_id = "OpenVINO/Qwen3-0.6B-int4-ov"
+    model_id = "Qwen/Qwen3-0.6B"
     (tmp_path / "config.json").write_text(
         '{"architectures":["Qwen3ForCausalLM"],"model_type":"qwen3"}',
         encoding="utf-8",
@@ -460,7 +460,8 @@ def test_iree_engine_targets_rx7600() -> None:
 
     target = IREEChatEngine.__new__(IREEChatEngine)
     target.device = "rx7600"
-    assert target._target() == "gfx1102"
+    assert target._target() == "rdna3"
+    assert target._hal_driver() == "vulkan"
 
     target.device = "Vulkan"
     assert target._target() == "rdna3"

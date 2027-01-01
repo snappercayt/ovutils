@@ -36,7 +36,7 @@ MODEL_PROFILES = (
         status="experimental",
     ),
     ModelProfile(
-        model_id="OpenVINO/Qwen3-0.6B-int4-ov",
+        model_id="Qwen/Qwen3-0.6B",
         format="onnx",
         architecture="Qwen3ForCausalLM",
         engine="iree",

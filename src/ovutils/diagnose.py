@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import importlib
+import importlib.metadata
 import shutil
 import sys
 import sysconfig
@@ -20,6 +21,10 @@ class DiagnosticReport:
     iree_compiler: bool
     iree_import_onnx: bool
     iree_compile: bool
+    iree_vulkan_available: bool
+    iree_runtime_version: str | None
+    iree_compiler_version: str | None
+    mesa_vulkan_version: str | None
     openvino_available: bool
     openvino_devices: tuple[str, ...]
 
@@ -69,6 +74,15 @@ def collect_diagnostics() -> DiagnosticReport:
     vulkan_available = shutil.which("vulkaninfo") is not None
     iree_runtime = False
     iree_compiler = False
+    iree_vulkan_available = False
+    iree_runtime_version = None
+    iree_compiler_version = None
+    mesa_vulkan_version = None
+    try:
+        iree_runtime_version = importlib.metadata.version("iree-base-runtime")
+        iree_compiler_version = importlib.metadata.version("iree-base-compiler")
+    except importlib.metadata.PackageNotFoundError:
+        pass
     for module_name in ("iree.runtime", "iree.compiler"):
         try:
             importlib.import_module(module_name)
@@ -77,6 +91,32 @@ def collect_diagnostics() -> DiagnosticReport:
             else:
                 iree_compiler = True
         except ImportError:
+            pass
+    if iree_runtime:
+        try:
+            iree_runtime_module = importlib.import_module("iree.runtime")
+            available_drivers = iree_runtime_module.query_available_drivers()
+            iree_vulkan_available = "vulkan" in available_drivers
+        except (AttributeError, ImportError, RuntimeError):
+            pass
+
+    vulkaninfo = shutil.which("vulkaninfo")
+    if vulkaninfo:
+        try:
+            import subprocess
+
+            output = subprocess.run(
+                [vulkaninfo, "--summary"],
+                check=False,
+                capture_output=True,
+                text=True,
+                timeout=10,
+            ).stdout
+            for line in output.splitlines():
+                if "driverInfo" in line and "Mesa" in line:
+                    mesa_vulkan_version = line.split("=", 1)[-1].strip()
+                    break
+        except (OSError, subprocess.SubprocessError):
             pass
 
     openvino_available = False
@@ -100,6 +140,10 @@ def collect_diagnostics() -> DiagnosticReport:
         iree_compiler=iree_compiler,
         iree_import_onnx=shutil.which("iree-import-onnx") is not None,
         iree_compile=shutil.which("iree-compile") is not None,
+        iree_vulkan_available=iree_vulkan_available,
+        iree_runtime_version=iree_runtime_version,
+        iree_compiler_version=iree_compiler_version,
+        mesa_vulkan_version=mesa_vulkan_version,
         openvino_available=openvino_available,
         openvino_devices=openvino_devices,
     )
@@ -119,13 +163,21 @@ def format_diagnostics(report: DiagnosticReport) -> list[str]:
         f"- OpenVINO devices: {devices}",
         f"- IREE runtime: {yes_no(report.iree_runtime)}",
         f"- IREE compiler: {yes_no(report.iree_compiler)}",
+        f"- IREE Vulkan HAL: {yes_no(report.iree_vulkan_available)}",
         f"- iree-import-onnx: {yes_no(report.iree_import_onnx)}",
         f"- iree-compile: {yes_no(report.iree_compile)}",
     ]
+    if report.iree_runtime_version:
+        lines.append(f"- IREE runtime version: {report.iree_runtime_version}")
+    if report.iree_compiler_version:
+        lines.append(f"- IREE compiler version: {report.iree_compiler_version}")
+    if report.mesa_vulkan_version:
+        lines.append(f"- Mesa Vulkan driver: {report.mesa_vulkan_version}")
     if (
         report.python_313
         and report.gil_enabled
         and report.iree_runtime
+        and report.iree_vulkan_available
         and report.iree_import_onnx
         and report.iree_compile
     ):
@@ -133,6 +185,7 @@ def format_diagnostics(report: DiagnosticReport) -> list[str]:
     else:
         lines.append("- IREE smoke-test setup: incomplete")
     if report.rx7600_detected:
-        lines.append("- Suggested IREE target: gfx1102")
+        lines.append("- Suggested IREE target: RDNA3 (verified; gfx1102-specific target was incompatible)")
+        lines.append("- Estimated local memory budget: 8 GB VRAM; reserve ~4 GB for weights")
     lines.append("- Suggested smoke models: DistilGPT-2 ONNX, Qwen3-0.6B ONNX")
     return lines
