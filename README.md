@@ -325,6 +325,21 @@ OpenVINO 2026.5 and newer.
 
 ## Experimental AMD IREE backend
 
+Check local engine, Vulkan, AMD, and IREE readiness before running an AMD
+smoke test:
+
+```bash
+uvx ovutils diagnose
+```
+
+The diagnostic command is read-only. It reports Python compatibility, AMD/RX
+7600 detection, Vulkan, OpenVINO, IREE modules, and IREE compiler tools.
+
+Backend selection defaults to `--backend auto`. Auto mode uses OpenVINO by
+default and selects IREE only for a registered experimental model profile and
+a verified Vulkan device target. Use `--backend iree` only to deliberately
+test an experimental combination.
+
 `ovutils` is preparing a separate IREE backend for AMD GPUs on Linux.
 The backend will use Vulkan SPIR-V compilation without ROCm or HIP.
 

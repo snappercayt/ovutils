@@ -411,6 +411,44 @@ def test_run_command_accepts_backend(monkeypatch) -> None:
     assert args.device == "Vulkan"
 
 
+def test_build_parser_defaults_backend_to_auto() -> None:
+    from ovutils.cli import build_parser
+
+    args = build_parser().parse_args(["run", "qwen3"])
+
+    assert args.backend == "auto"
+
+
+def test_build_parser_exposes_diagnose_command() -> None:
+    from ovutils.cli import build_parser
+
+    args = build_parser().parse_args(["diagnose"])
+
+    assert args.command == "diagnose"
+
+
+def test_distilgpt2_profile_matches_iree_vulkan() -> None:
+    from ovutils.compatibility import find_profile, inspect_model
+
+    inspection = inspect_model("Xenova/distilgpt2", "/tmp")
+    profile = find_profile("Xenova/distilgpt2", inspection)
+
+    assert profile is not None
+    assert profile.engine == "iree"
+    assert profile.status == "experimental"
+
+
+def test_qwen3_profile_is_registered_but_experimental() -> None:
+    from ovutils.compatibility import find_profile, inspect_model
+
+    inspection = inspect_model("Qwen/Qwen3-0.6B", "/tmp")
+    profile = find_profile("Qwen/Qwen3-0.6B", inspection)
+
+    assert profile is not None
+    assert profile.format == "onnx"
+    assert profile.status == "experimental"
+
+
 def test_iree_engine_targets_rx7600() -> None:
     from ovutils.iree_engine import IREEChatEngine
 

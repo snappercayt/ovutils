@@ -8,31 +8,14 @@ import secrets
 import time
 import uuid
 from collections.abc import AsyncIterator, Iterator
-from typing import Literal, Protocol
+from typing import Literal
 
 from fastapi import FastAPI, HTTPException
 from fastapi.responses import JSONResponse, StreamingResponse
 from pydantic import BaseModel, Field
 
 from . import __version__
-
-
-class EngineProtocol(Protocol):
-    def generate(
-        self,
-        messages: list[dict[str, str]],
-        max_new_tokens: int,
-        temperature: float,
-        top_p: float,
-    ) -> str: ...
-
-    def stream(
-        self,
-        messages: list[dict[str, str]],
-        max_new_tokens: int,
-        temperature: float,
-        top_p: float,
-    ) -> Iterator[str]: ...
+from .engine import ChatEngineProtocol
 
 
 class ChatMessage(BaseModel):
@@ -101,7 +84,7 @@ class ConcurrencyPool:
 
 
 def create_app(
-    engine: EngineProtocol,
+    engine: ChatEngineProtocol,
     model_name: str,
     *,
     api_token: str | None = None,
