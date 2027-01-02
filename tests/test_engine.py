@@ -621,7 +621,7 @@ def test_iree_engine_fake_one_token_generation() -> None:
         ],
     ]
 
-    captured: list[tuple[object, ...]] = []
+    captured: list[tuple[np.ndarray, ...]] = []
 
     def fake_function(*arguments):
         captured.append(arguments)
@@ -648,6 +648,11 @@ def test_iree_engine_fake_one_token_generation() -> None:
     assert isinstance(arguments[1], np.ndarray)
     assert isinstance(arguments[2], np.ndarray)
     assert isinstance(arguments[3], np.ndarray)
+    assert arguments[1].shape[0] == 1
+    assert arguments[1].shape[1] == arguments[0].shape[1] + 1
+    assert arguments[2].shape[0] == 1
+    assert arguments[2].shape[1] == arguments[0].shape[1]
+    assert arguments[3].shape == (1, 2, 1, 64)
     assert isinstance(arguments[14], np.ndarray)
     assert arguments[0].dtype == np.int64
     assert arguments[1].dtype == np.int64
@@ -661,3 +666,43 @@ def test_iree_engine_fake_one_token_generation() -> None:
     assert arguments[2].shape == arguments[0].shape
     assert arguments[3].shape == (1, 2, 1, 64)
     assert arguments[14].shape == (1, 2, 1, 64)
+
+
+def test_iree_engine_supports_no_past_onnx_graph(tmp_path) -> None:
+    import numpy as np
+
+    from ovutils.iree_engine import IREEChatEngine
+
+    engine_instance = IREEChatEngine.__new__(IREEChatEngine)
+    engine_instance.lock = threading.Lock()
+    engine_instance.device = "Vulkan"
+    engine_instance.config = {"eos_token_id": 50256}
+    engine_instance.tokenizer_config = {}
+    engine_instance.tokenizer = None
+    engine_instance.onnx_inputs = [
+        ("input_ids", 7),
+        ("attention_mask", 7),
+        ("position_ids", 7),
+    ]
+
+    captured: list[tuple[np.ndarray, ...]] = []
+
+    def fake_function(*arguments):
+        captured.append(arguments)
+        logits = np.full((1, arguments[0].shape[1], 50257), -10.0)
+        logits[:, :, 123] = 10.0
+        return logits
+
+    engine_instance.function = fake_function
+    answer = engine_instance.generate(
+        [{"role": "user", "content": "Hi"}],
+        max_new_tokens=2,
+        temperature=0.0,
+        top_p=1.0,
+    )
+
+    assert answer == "{{"
+    assert len(captured) == 2
+    assert captured[0][0].shape[1] < captured[1][0].shape[1]
+    assert captured[0][1].shape == captured[0][0].shape
+    assert captured[0][2].shape == captured[0][0].shape

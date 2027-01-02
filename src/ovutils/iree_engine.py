@@ -515,8 +515,8 @@ class IREEChatEngine:
         if not input_ids:
             input_ids = [50256]
 
-        # Allocate a single dummy cache position so Vulkan never receives an
-        # empty buffer on the first decoding step.
+        # Exported decoder-with-past graphs reject a zero-length dummy
+        # KV buffer on Vulkan. Seed a single dummy past position.
         past_length = 1
         sequence_length = len(input_ids)
         cache_names = [
@@ -524,6 +524,53 @@ class IREEChatEngine:
             for name, _ in self.onnx_inputs
             if "past_key_values" in name
         ]
+        if not cache_names:
+            with self.lock:
+                for _ in range(max_new_tokens):
+                    sequence_length = len(input_ids)
+                    token_input = np.asarray([input_ids], dtype=np.int64)
+                    attention_mask = np.ones(
+                        (1, sequence_length),
+                        dtype=np.int64,
+                    )
+                    position_ids = np.arange(
+                        sequence_length,
+                        dtype=np.int64,
+                    ).reshape(1, sequence_length)
+                    arguments = []
+                    for name, elem_type in self.onnx_inputs:
+                        dtype = _onnx_numpy_dtype(elem_type)
+                        if name == "input_ids":
+                            arguments.append(token_input.astype(dtype, copy=False))
+                        elif name == "attention_mask":
+                            arguments.append(attention_mask.astype(dtype, copy=False))
+                        elif name == "position_ids":
+                            arguments.append(position_ids.astype(dtype, copy=False))
+                        else:
+                            raise RuntimeError(
+                                f"IREE ONNX model has unsupported input '{name}'"
+                            )
+
+                    try:
+                        result = self.function(*arguments)
+                    except (OSError, RuntimeError, TypeError, ValueError) as error:
+                        raise RuntimeError(
+                            f"IREE generation failed on {self.device}: {error}"
+                        ) from error
+
+                    if isinstance(result, (tuple, list)):
+                        logits = self._host_value(result[0])
+                    else:
+                        logits = self._host_value(result)
+                    next_logits = np.asarray(logits, dtype=np.float32)[:, -1, :]
+                    next_token = self._sample(next_logits, temperature, top_p)
+
+                    if next_token in self._eos_ids():
+                        break
+                    yield self._decode([next_token])
+                    input_ids = [*input_ids, next_token]
+            return
+
         cache_types = {
             name: elem_type
             for name, elem_type in self.onnx_inputs
@@ -598,7 +645,7 @@ class IREEChatEngine:
                         "IREE model returned unexpected KV-cache outputs"
                     )
                 cache_values = {
-                    name: value
+                    name: self._host_value(value)
                     for name, value in zip(cache_names, present_values)
                 }
                 past_length = past_length + sequence_length
