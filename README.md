@@ -365,6 +365,24 @@ generation output. The dynamic INT8 Qwen3 artifact was invalid for ONNX Runtime
 and was not submitted as an IREE success. INT4 export was not validated in this
 run.
 
+### Local RX 7600 baseline record
+
+A local RX 7600 run completed the DistilGPT-2 IREE warmup and eight-prompt
+harness. VMFB import, Vulkan VMFB load, and repeated invocation all
+completed. However, every answer consisted of repeated comma punctuation
+instead of useful text. This run is therefore recorded as an infrastructure
+baseline only, not as a generation-quality pass.
+
+The local IREE 3.14.0/RADV environment produced 8/8 harness invocations at
+1.53–1.74 tokens/second, but a later quality guard rejected the one-prompt
+comma-only output. This profile remains blocked for generation-quality
+verification.
+
+The harness now rejects answers made from a single repeated character or from
+an unusually repetitive character set. The RX 7600 baseline must pass this
+quality guard, not just return a non-empty string, before it is promoted to a
+verified IREE profile.
+
 For RX 7600 follow-up, run the same two model profiles locally with
 `--backend iree --device rx7600` or `--device Vulkan`, then record compilation
 time, load behavior, generation output, tokens/second, and peak VRAM.
