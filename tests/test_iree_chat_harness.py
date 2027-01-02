@@ -37,6 +37,20 @@ def test_validate_answer_rejects_empty_and_control_answers() -> None:
     assert validate_answer("The capital of France is Paris.") == (True, None)
 
 
+@pytest.mark.parametrize(
+    "answer",
+    [
+        ",,,,,,,,,,,,,,,,,,,,,",
+        "!!!!!!!!",
+        "aaaaaa",
+    ],
+)
+def test_validate_answer_rejects_repetitive_answers(answer: str) -> None:
+    valid, error = validate_answer(answer)
+    assert valid is False
+    assert error in {"answer repeats one character", "answer is repetitive"}
+
+
 @pytest.mark.parametrize("limit", [0, -1])
 def test_load_prompts_rejects_non_positive_limit(limit: int) -> None:
     with pytest.raises(RuntimeError, match="--limit must be at least 1"):

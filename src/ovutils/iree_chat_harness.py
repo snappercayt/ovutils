@@ -110,6 +110,13 @@ def validate_answer(answer: str) -> tuple[bool, str | None]:
         return False, "empty answer"
     if len(stripped) < 2:
         return False, "answer too short"
+    compact = "".join(stripped.split())
+    if compact and len(set(compact)) == 1:
+        return False, "answer repeats one character"
+    if compact and len(compact) >= 4:
+        unique_ratio = len(set(compact)) / len(compact)
+        if unique_ratio < 0.2:
+            return False, "answer is repetitive"
     if stripped in {"<|im_end|>", "<|endoftext|>", "assistant:", "Assistant:"}:
         return False, "only a control marker was generated"
     return True, None

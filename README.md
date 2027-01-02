@@ -21,7 +21,17 @@ uvx ovutils run ./Phi-3.5-mini-instruct-openvino-int4
 Then try an OpenVINO-ready Hugging Face repository:
 
 ```bash
-uvx ovutils run OpenVINO/Phi-3.5-mini-instruct-int4-ov
+uvx ovutils run qwen3
+```
+
+`qwen3` is a friendly alias for
+`OpenVINO/Qwen3-0.6B-int4-ov`, a compact INT4 model suitable for a first CPU
+test. Browse more [OpenVINO LLM repositories](https://huggingface.co/collections/OpenVINO/llm),
+or use a full repository ID when you want to select a specific model and
+quantization:
+
+```bash
+uvx ovutils run OpenVINO/Qwen3-0.6B-int4-ov
 ```
 
 GGUF is also supported when you already have a local file:
@@ -52,12 +62,6 @@ uvx ovutils search coder --openvino
 The configured Hugging Face token or `HF_TOKEN`/`HF_HUB_TOKEN` is used
 automatically for private repositories and model search.
 
-Try a small Intel/OpenVINO model from Hugging Face:
-
-```bash
-uvx ovutils run OpenVINO/Qwen2.5-Coder-0.5B-Instruct-int4-ov
-```
-
 Linux, macOS, and Windows are supported wherever both `uvx` and OpenVINO provide
 compatible wheels. Hardware support depends on the selected OpenVINO device.
 
@@ -66,7 +70,7 @@ compatible wheels. Hardware support depends on the selected OpenVINO device.
 Start a server:
 
 ```bash
-uvx ovutils serve OpenVINO/Phi-3.5-mini-instruct-int4-ov
+uvx ovutils serve qwen3
 ```
 
 It listens on `http://127.0.0.1:8000` by default.
@@ -151,7 +155,7 @@ servers.
 curl http://127.0.0.1:8000/v1/chat/completions \
   -H "Content-Type: application/json" \
   -d '{
-    "model": "OpenVINO/Phi-3.5-mini-instruct-int4-ov",
+    "model": "OpenVINO/Qwen3-0.6B-int4-ov",
     "messages": [{"role": "user", "content": "Hello"}],
     "stream": false
   }'
@@ -178,7 +182,7 @@ For example:
 ```bash
 curl http://127.0.0.1:8000/api/generate \
   -H "Content-Type: application/json" \
-  -d '{"model":"OpenVINO/Qwen2.5-Coder-0.5B-Instruct-int4-ov","prompt":"Hello","stream":false}'
+  -d '{"model":"OpenVINO/Qwen3-0.6B-int4-ov","prompt":"Hello","stream":false}'
 ```
 
 ## Production model serving
@@ -195,7 +199,7 @@ enterprise serving and Intel-optimized production workloads.
 Run the terminal chat and API together with the same loaded model:
 
 ```bash
-uvx ovutils serve OpenVINO/Phi-3.5-mini-instruct-int4-ov \
+uvx ovutils serve qwen3 \
   --host 127.0.0.1 --port 8000 --chat
 ```
 
@@ -203,7 +207,7 @@ uvx ovutils serve OpenVINO/Phi-3.5-mini-instruct-int4-ov \
 
 ```bash
 # Select CPU or another available OpenVINO device
-uvx ovutils run OpenVINO/Phi-3.5-mini-instruct-int4-ov --device GPU
+uvx ovutils run qwen3 --device GPU
 
 # Use a local OpenVINO model directory
 uvx ovutils run ./Phi-3.5-mini-instruct-openvino-int4 --device CPU
@@ -212,7 +216,7 @@ uvx ovutils run ./Phi-3.5-mini-instruct-openvino-int4 --device CPU
 uvx ovutils run ./model.gguf --device GPU
 
 # Custom API address
-uvx ovutils serve OpenVINO/Phi-3.5-mini-instruct-int4-ov \
+uvx ovutils serve qwen3 \
   --host 0.0.0.0 --port 8000
 ```
 
@@ -271,7 +275,7 @@ Extras are installed only when explicitly requested.
 Adds Rich Markdown and Prompt Toolkit input with command history:
 
 ```bash
-uvx "ovutils[tui]" OpenVINO/Phi-3.5-mini-instruct-int4-ov
+uvx "ovutils[tui]" qwen3
 ```
 
 The base command falls back to standard terminal input and output.
@@ -320,6 +324,68 @@ Passing a local `.gguf` file sets `GGUF_READER=FRONTEND` automatically for
 OpenVINO 2026.5 and newer.
 
 ## Experimental AMD IREE backend
+
+Check local engine, Vulkan, AMD, and IREE readiness before running an AMD
+smoke test:
+
+```bash
+uvx ovutils diagnose
+```
+
+The diagnostic command is read-only. It reports Python compatibility, AMD/RX
+7600 detection, Vulkan, OpenVINO, IREE modules, and IREE compiler tools.
+
+Backend selection defaults to `--backend auto`. Auto mode uses OpenVINO by
+default and selects IREE only for a registered experimental model profile and
+a verified Vulkan device target. Use `--backend iree` only to deliberately
+test an experimental combination.
+
+### Colab CPU-only compatibility record
+
+The following compatibility data was recorded in a CPU-only Google Colab run:
+
+| Model | IREE ONNX import | IREE CPU compile | Result |
+|---|---:|---:|---|
+| Xenova/distilgpt2 | Passed | Passed | 327,825,716-byte ONNX graph |
+| Qwen/Qwen3-0.6B FP16 export | Passed | Passed | 1,310,822,236-byte ONNX graph |
+
+The Qwen3 FP16 IREE import took approximately 535 seconds in the recorded
+run. Both CPU-only VMFB files were produced and the Qwen3 FP16 graph imported
+and compiled successfully. Memory was stable enough to complete the run in the
+13 GB Colab environment with IREE 3.15.0 and Python 3.13.
+
+The FP16 Qwen3 export also completed with an Optimum numerical-tolerance
+warning. Its logits and present KV-cache outputs differed from the reference
+model beyond the strict `1e-05` comparison, so this is a compatibility result,
+not a generated-output quality certification.
+
+This result establishes CPU-only IREE ONNX compatibility. It does **not**
+prove Vulkan/RX 7600 execution, Vulkan throughput, RX 7600 VRAM usage, or local
+generation output. The dynamic INT8 Qwen3 artifact was invalid for ONNX Runtime
+and was not submitted as an IREE success. INT4 export was not validated in this
+run.
+
+### Local RX 7600 baseline record
+
+A local RX 7600 run completed the DistilGPT-2 IREE warmup and eight-prompt
+harness. VMFB import, Vulkan VMFB load, and repeated invocation all
+completed. However, every answer consisted of repeated comma punctuation
+instead of useful text. This run is therefore recorded as an infrastructure
+baseline only, not as a generation-quality pass.
+
+The local IREE 3.14.0/RADV environment produced 8/8 harness invocations at
+1.53–1.74 tokens/second, but a later quality guard rejected the one-prompt
+comma-only output. This profile remains blocked for generation-quality
+verification.
+
+The harness now rejects answers made from a single repeated character or from
+an unusually repetitive character set. The RX 7600 baseline must pass this
+quality guard, not just return a non-empty string, before it is promoted to a
+verified IREE profile.
+
+For RX 7600 follow-up, run the same two model profiles locally with
+`--backend iree --device rx7600` or `--device Vulkan`, then record compilation
+time, load behavior, generation output, tokens/second, and peak VRAM.
 
 `ovutils` is preparing a separate IREE backend for AMD GPUs on Linux.
 The backend will use Vulkan SPIR-V compilation without ROCm or HIP.
@@ -430,7 +496,7 @@ Before installing or testing a version that has not reached PyPI:
 
 ```bash
 uvx --from git+https://github.com/snappercayt/ovutils \
-  ovutils OpenVINO/Phi-3.5-mini-instruct-int4-ov
+  ovutils qwen3
 ```
 
 ## Development

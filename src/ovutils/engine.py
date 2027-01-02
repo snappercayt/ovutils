@@ -268,6 +268,7 @@ def create_engine(
     device: str = "CPU",
     *,
     backend: str = "openvino",
+    model_id: str | None = None,
 ) -> ChatEngineProtocol:
     normalized = backend.strip().lower()
     if normalized == "openvino":
@@ -281,6 +282,33 @@ def create_engine(
                 'uvx --python 3.13 --from "ovutils[iree]" ovutils'
             ) from error
         return IREEChatEngine(model_path, device)
+    if normalized == "auto":
+        if model_id is None:
+            raise RuntimeError(
+                "Automatic engine selection requires a model identity."
+            )
+        from .compatibility import select_backend
+
+        selected, inspection, profile = select_backend(
+            model_id,
+            model_path,
+            device,
+        )
+        if selected == "iree" and profile is not None:
+            try:
+                from .iree_engine import IREEChatEngine
+            except ImportError as error:
+                raise RuntimeError(
+                    'IREE support is not installed. Re-run with: '
+                    'uvx --python 3.13 --from "ovutils[iree]" ovutils'
+                ) from error
+            return IREEChatEngine(model_path, device)
+        if inspection.format == "onnx" and profile is not None:
+            raise RuntimeError(
+                f"Model '{model_id}' has an experimental IREE profile, "
+                f"but device '{device}' is not a verified Vulkan target."
+            )
+        return ChatEngine(model_path, device)
     raise RuntimeError(
         f"Unknown backend '{backend}'. Available backends: openvino, iree."
     )
@@ -317,15 +345,15 @@ class ChatEngineProtocol(Protocol):
     def generate(
         self,
         messages: list[dict[str, str]],
-        max_new_tokens: int = 512,
-        temperature: float = 0.7,
-        top_p: float = 0.9,
+        max_new_tokens: int,
+        temperature: float,
+        top_p: float,
     ) -> str: ...
 
     def stream(
         self,
         messages: list[dict[str, str]],
-        max_new_tokens: int = 512,
-        temperature: float = 0.7,
-        top_p: float = 0.9,
+        max_new_tokens: int,
+        temperature: float,
+        top_p: float,
     ) -> Iterator[str]: ...

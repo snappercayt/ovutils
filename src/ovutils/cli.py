@@ -185,7 +185,6 @@ def load_engine(
     revision: str | None = None,
     token: str | None = None,
 ) -> tuple[ChatEngineProtocol, str]:
-    validate_backend_dependencies(backend)
     model_name = resolve_model_name(model)
     console = terminal_console()
     console.print(
@@ -193,14 +192,42 @@ def load_engine(
         f"with [cyan]{backend}[/cyan] on [cyan]{device}[/cyan]"
     )
     if backend.lower() == "iree":
+        validate_backend_dependencies("iree")
         model_path = download_onnx_model(
             model_name,
             revision=revision,
             token=token,
         )
-    else:
+    elif backend.lower() == "auto":
+        from .compatibility import find_profile, inspect_model
+
+        profile_candidate = find_profile(model_name, inspect_model(model_name, model_name))
+        normalized_device = device.strip().lower()
+        iree_profile = (
+            profile_candidate is not None
+            and profile_candidate.engine == "iree"
+            and normalized_device in {"vulkan", "rx7600", "7600", "gfx1102"}
+        )
+        if iree_profile:
+            validate_backend_dependencies("iree")
+            model_path = download_onnx_model(
+                model_name,
+                revision=revision,
+                token=token,
+            )
+            backend = "iree"
+        else:
+            model_path = download_model(model_name, revision=revision, token=token)
+            backend = "openvino"
+    elif backend.lower() == "openvino":
+        validate_backend_dependencies("openvino")
         model_path = download_model(model_name, revision=revision, token=token)
-    engine = create_engine(model_path, device, backend=backend)
+    engine = create_engine(
+        model_path,
+        device,
+        backend=backend,
+        model_id=model_name,
+    )
     console.print(f"[green]Ready[/green]: {model_path}")
     return engine, model_name
 
@@ -307,7 +334,7 @@ def run_chat(
             continue
         messages.append({"role": "user", "content": text})
         console.print("[bold magenta]Assistant[/bold magenta]")
-        answer = engine.generate(messages, max_tokens)
+        answer = engine.generate(messages, max_tokens, 0.7, 0.9)
         try:
             rich_markdown = importlib.import_module("rich.markdown")
             console.print(rich_markdown.Markdown(answer))
@@ -328,8 +355,8 @@ def build_parser() -> argparse.ArgumentParser:
     run.add_argument("--device", default="CPU")
     run.add_argument(
         "--backend",
-        choices=("openvino", "iree"),
-        default="openvino",
+        choices=("auto", "openvino", "iree"),
+        default="auto",
     )
     run.add_argument("--max-tokens", type=int, default=512)
     run.add_argument("--revision")
@@ -342,8 +369,8 @@ def build_parser() -> argparse.ArgumentParser:
     serve.add_argument("--device", default="CPU")
     serve.add_argument(
         "--backend",
-        choices=("openvino", "iree"),
-        default="openvino",
+        choices=("auto", "openvino", "iree"),
+        default="auto",
     )
     serve.add_argument("--max-tokens", type=int, default=512)
     serve.add_argument("--revision")
@@ -373,8 +400,8 @@ def build_parser() -> argparse.ArgumentParser:
     chat.add_argument("--device", default="CPU")
     chat.add_argument(
         "--backend",
-        choices=("openvino", "iree"),
-        default="openvino",
+        choices=("auto", "openvino", "iree"),
+        default="auto",
     )
     chat.add_argument("--max-tokens", type=int, default=512)
     chat.add_argument("--revision")
@@ -389,6 +416,10 @@ def build_parser() -> argparse.ArgumentParser:
     sub.add_parser(
         "search-devices",
         help="Discover compatible devices in the local OpenVINO runtime",
+    )
+    sub.add_parser(
+        "diagnose",
+        help="Inspect local runtime, hardware, and engine compatibility",
     )
     sub.add_parser(
         "devices",
@@ -433,8 +464,8 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--device", default="CPU")
     parser.add_argument(
         "--backend",
-        choices=("openvino", "iree"),
-        default="openvino",
+        choices=("auto", "openvino", "iree"),
+        default="auto",
     )
     parser.add_argument("--max-tokens", type=int, default=512)
     parser.add_argument("--version", action="version", version=f"%(prog)s {__version__}")
@@ -452,6 +483,7 @@ def main(argv: list[str] | None = None) -> None:
         "devices",
         "setup",
         "export",
+        "diagnose",
     }
     if argv and argv[0] not in subcommands and not argv[0].startswith("-"):
         if "/" in argv[0] and shutil.which("optimum-cli"):
@@ -504,6 +536,12 @@ def main(argv: list[str] | None = None) -> None:
         ):
             console = terminal_console()
             console.print(model_id)
+    elif args.command == "diagnose":
+        from .diagnose import collect_diagnostics, format_diagnostics
+
+        console = terminal_console()
+        for line in format_diagnostics(collect_diagnostics()):
+            console.print(line)
     elif args.command in {"search-devices", "devices"}:
         console = terminal_console()
         devices = discover_devices()

@@ -18,6 +18,7 @@ ALIASES = {
     "lfm2.5-1.2b": "LiquidAI/LFM2.5-1.2B-Instruct",
     "phi4-mini": "microsoft/Phi-4-mini-instruct",
     "qwen2.5": "Qwen/Qwen2.5-1.5B-Instruct",
+    "qwen3": "OpenVINO/Qwen3-0.6B-int4-ov",
     "qwen-coder": "OpenVINO/Qwen2.5-Coder-0.5B-Instruct-int4-ov",
     "distilgpt2": "Xenova/distilgpt2",
 }

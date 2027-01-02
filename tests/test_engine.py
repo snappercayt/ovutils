@@ -411,12 +411,57 @@ def test_run_command_accepts_backend(monkeypatch) -> None:
     assert args.device == "Vulkan"
 
 
+def test_build_parser_defaults_backend_to_auto() -> None:
+    from ovutils.cli import build_parser
+
+    args = build_parser().parse_args(["run", "qwen3"])
+
+    assert args.backend == "auto"
+
+
+def test_build_parser_exposes_diagnose_command() -> None:
+    from ovutils.cli import build_parser
+
+    args = build_parser().parse_args(["diagnose"])
+
+    assert args.command == "diagnose"
+
+
+def test_distilgpt2_profile_matches_iree_vulkan() -> None:
+    from ovutils.compatibility import find_profile, inspect_model
+
+    inspection = inspect_model("Xenova/distilgpt2", "/tmp")
+    profile = find_profile("Xenova/distilgpt2", inspection)
+
+    assert profile is not None
+    assert profile.engine == "iree"
+    assert profile.status == "experimental"
+
+
+def test_qwen3_profile_is_registered_but_experimental(tmp_path) -> None:
+    from ovutils.compatibility import find_profile, inspect_model
+
+    model_id = "Qwen/Qwen3-0.6B"
+    (tmp_path / "config.json").write_text(
+        '{"architectures":["Qwen3ForCausalLM"],"model_type":"qwen3"}',
+        encoding="utf-8",
+    )
+    (tmp_path / "model.onnx").touch()
+    inspection = inspect_model(model_id, tmp_path)
+    profile = find_profile(model_id, inspection)
+
+    assert profile is not None
+    assert profile.format == "onnx"
+    assert profile.status == "experimental"
+
+
 def test_iree_engine_targets_rx7600() -> None:
     from ovutils.iree_engine import IREEChatEngine
 
     target = IREEChatEngine.__new__(IREEChatEngine)
     target.device = "rx7600"
-    assert target._target() == "gfx1102"
+    assert target._target() == "rdna3"
+    assert target._hal_driver() == "vulkan"
 
     target.device = "Vulkan"
     assert target._target() == "rdna3"
@@ -576,7 +621,7 @@ def test_iree_engine_fake_one_token_generation() -> None:
         ],
     ]
 
-    captured: list[tuple[object, ...]] = []
+    captured: list[tuple[np.ndarray, ...]] = []
 
     def fake_function(*arguments):
         captured.append(arguments)
@@ -603,6 +648,11 @@ def test_iree_engine_fake_one_token_generation() -> None:
     assert isinstance(arguments[1], np.ndarray)
     assert isinstance(arguments[2], np.ndarray)
     assert isinstance(arguments[3], np.ndarray)
+    assert arguments[1].shape[0] == 1
+    assert arguments[1].shape[1] == arguments[0].shape[1] + 1
+    assert arguments[2].shape[0] == 1
+    assert arguments[2].shape[1] == arguments[0].shape[1]
+    assert arguments[3].shape == (1, 2, 1, 64)
     assert isinstance(arguments[14], np.ndarray)
     assert arguments[0].dtype == np.int64
     assert arguments[1].dtype == np.int64
@@ -616,3 +666,43 @@ def test_iree_engine_fake_one_token_generation() -> None:
     assert arguments[2].shape == arguments[0].shape
     assert arguments[3].shape == (1, 2, 1, 64)
     assert arguments[14].shape == (1, 2, 1, 64)
+
+
+def test_iree_engine_supports_no_past_onnx_graph(tmp_path) -> None:
+    import numpy as np
+
+    from ovutils.iree_engine import IREEChatEngine
+
+    engine_instance = IREEChatEngine.__new__(IREEChatEngine)
+    engine_instance.lock = threading.Lock()
+    engine_instance.device = "Vulkan"
+    engine_instance.config = {"eos_token_id": 50256}
+    engine_instance.tokenizer_config = {}
+    engine_instance.tokenizer = None
+    engine_instance.onnx_inputs = [
+        ("input_ids", 7),
+        ("attention_mask", 7),
+        ("position_ids", 7),
+    ]
+
+    captured: list[tuple[np.ndarray, ...]] = []
+
+    def fake_function(*arguments):
+        captured.append(arguments)
+        logits = np.full((1, arguments[0].shape[1], 50257), -10.0)
+        logits[:, :, 123] = 10.0
+        return logits
+
+    engine_instance.function = fake_function
+    answer = engine_instance.generate(
+        [{"role": "user", "content": "Hi"}],
+        max_new_tokens=2,
+        temperature=0.0,
+        top_p=1.0,
+    )
+
+    assert answer == "{{"
+    assert len(captured) == 2
+    assert captured[0][0].shape[1] < captured[1][0].shape[1]
+    assert captured[0][1].shape == captured[0][0].shape
+    assert captured[0][2].shape == captured[0][0].shape
