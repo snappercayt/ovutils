@@ -340,6 +340,35 @@ default and selects IREE only for a registered experimental model profile and
 a verified Vulkan device target. Use `--backend iree` only to deliberately
 test an experimental combination.
 
+### Colab CPU-only compatibility record
+
+The following compatibility data was recorded in a CPU-only Google Colab run:
+
+| Model | IREE ONNX import | IREE CPU compile | Result |
+|---|---:|---:|---|
+| Xenova/distilgpt2 | Passed | Passed | 327,825,716-byte ONNX graph |
+| Qwen/Qwen3-0.6B FP16 export | Passed | Passed | 1,310,822,236-byte ONNX graph |
+
+The Qwen3 FP16 IREE import took approximately 535 seconds in the recorded
+run. Both CPU-only VMFB files were produced and the Qwen3 FP16 graph imported
+and compiled successfully. Memory was stable enough to complete the run in the
+13 GB Colab environment with IREE 3.15.0 and Python 3.13.
+
+The FP16 Qwen3 export also completed with an Optimum numerical-tolerance
+warning. Its logits and present KV-cache outputs differed from the reference
+model beyond the strict `1e-05` comparison, so this is a compatibility result,
+not a generated-output quality certification.
+
+This result establishes CPU-only IREE ONNX compatibility. It does **not**
+prove Vulkan/RX 7600 execution, Vulkan throughput, RX 7600 VRAM usage, or local
+generation output. The dynamic INT8 Qwen3 artifact was invalid for ONNX Runtime
+and was not submitted as an IREE success. INT4 export was not validated in this
+run.
+
+For RX 7600 follow-up, run the same two model profiles locally with
+`--backend iree --device rx7600` or `--device Vulkan`, then record compilation
+time, load behavior, generation output, tokens/second, and peak VRAM.
+
 `ovutils` is preparing a separate IREE backend for AMD GPUs on Linux.
 The backend will use Vulkan SPIR-V compilation without ROCm or HIP.
 
